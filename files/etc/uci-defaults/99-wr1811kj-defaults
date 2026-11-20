@@ -28,3 +28,9 @@ for _iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\(.*\)=wifi
 done
 
 uci commit wireless
+
+# ---- VPN 客户端策略：默认全部不启用，用户在 WebUI 配置后由 LuCI/uci 拉起 ----
+# IPsec 客户端（strongswan 守护进程）不出厂自启
+/etc/init.d/ipsec disable 2>/dev/null
+# L2TP/PPTP 客户端按接口按需拨号，xl2tpd 同样不出厂自启
+/etc/init.d/xl2tpd disable 2>/dev/null
