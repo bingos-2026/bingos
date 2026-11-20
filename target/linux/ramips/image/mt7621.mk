@@ -1867,7 +1867,8 @@ TARGET_DEVICES += jcg_jhr-ac876m
 define Device/jcg_q20
   $(Device/nand)
   $(Device/uimage-lzma-loader)
-  IMAGE_SIZE := 91136k
+  IMAGE_SIZE := 125440k
+  SUPPORTED_DEVICES += tenbay,wr1811kj
   IMAGES += factory.bin
   IMAGE/factory.bin := append-kernel | pad-to $$(KERNEL_SIZE) | append-ubi | \
 	check-size

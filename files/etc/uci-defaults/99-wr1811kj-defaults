@@ -1,0 +1,30 @@
+#!/bin/sh
+# WR1811KJ (JCG Q20) 出厂默认配置：WiFi 默认开启 + root 密码
+# LAN 默认 192.168.1.1 由 base-files board.d 提供，此处不重复设置。
+
+# ---- root 密码：admin（首次启动写入 shadow，之后本脚本删除自身） ----
+HASH='$6$oN20AgVwENVEAVi2$.yI7y6SMbsr92n7Z9YJ2liUyLAFxd8fs9aRbMpVmSTAOZ0XUD6IfZLGg5y.m0TbD8ozxRrzqe7ntf4OQ1r.tn0'
+sed -i "s|^root:[^:]*:|root:${HASH}:|" /etc/shadow
+
+# ---- LAN 地址：覆盖 ImmortalWrt 默认的 192.168.6.1 ----
+uci set network.lan.ipaddr='192.168.1.1'
+uci commit network
+
+# ---- WiFi 默认值：首次启动生成 /etc/config/wireless 后按频段赋值 ----
+[ -f /etc/config/wireless ] || /sbin/wifi config
+
+for _iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\(.*\)=wifi-iface$/\1/p"); do
+	_radio=$(uci -q get wireless.${_iface}.device)
+	[ -n "${_radio}" ] || continue
+	_band=$(uci -q get wireless.${_radio}.band)
+	case "${_band}" in
+		2g) uci set wireless.${_iface}.ssid='Openwrt-2.4G' ;;
+		5g) uci set wireless.${_iface}.ssid='Openwrt-5G' ;;
+		*)  uci set wireless.${_iface}.ssid='Openwrt' ;;
+	esac
+	uci set wireless.${_iface}.encryption='psk2'
+	uci set wireless.${_iface}.key='9876543210'
+	uci set wireless.${_radio}.disabled='0'
+done
+
+uci commit wireless
