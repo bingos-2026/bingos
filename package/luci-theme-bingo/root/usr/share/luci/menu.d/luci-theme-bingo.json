@@ -391,5 +391,25 @@
         }
       }
     }
+  },
+  "admin/bingo/spectrum": {
+    "title": "频谱分析",
+    "order": 16,
+    "action": {
+      "type": "view",
+      "path": "bingo/spectrum"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
   }
 }
