@@ -1,0 +1,275 @@
+{
+  "admin/home": {
+    "title": "Home",
+    "order": 0,
+    "action": {
+      "type": "view",
+      "path": "bingo/home"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/clients": {
+    "title": "Devices",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "bingo/devices"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/apps": {
+    "title": "Apps",
+    "order": 39,
+    "action": {
+      "type": "view",
+      "path": "bingo/apps"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/system/appearance": {
+    "title": "Appearance",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "bingo/appearance"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/wizard": {
+    "title": "Setup Wizard",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "bingo/wizard"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/mode": {
+    "title": "工作模式",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "bingo/mode"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/internet": {
+    "title": "Internet",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "bingo/internet"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/lan": {
+    "title": "LAN",
+    "order": 4,
+    "action": {
+      "type": "view",
+      "path": "bingo/lan"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/ipv6": {
+    "title": "IPv6",
+    "order": 5,
+    "action": {
+      "type": "view",
+      "path": "bingo/ipv6"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo": {
+    "title": "Bingo",
+    "order": 1,
+    "action": {
+      "type": "firstchild",
+      "recurse": false
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/iptv": {
+    "title": "IPTV",
+    "order": 6,
+    "action": {
+      "type": "view",
+      "path": "bingo/iptv"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/vpn": {
+    "title": "VPN",
+    "order": 7,
+    "action": {
+      "type": "view",
+      "path": "bingo/vpn"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/route": {
+    "title": "路由表",
+    "order": 8,
+    "action": {
+      "type": "view",
+      "path": "bingo/route"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/diagnostics": {
+    "title": "网络诊断",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "bingo/diagnostics"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  }
+}
