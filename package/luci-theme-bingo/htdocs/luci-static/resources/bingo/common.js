@@ -67,7 +67,7 @@ const GROUPS = [
 	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn', 'admin/bingo/route', 'admin/bingo/multiwan', 'admin/network/dns', 'admin/bingo/diagnostics' ],
 	  more: [ 'admin/network/switch' ],
 	  prefix: [ 'admin/network' ] },
-	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/wifi', 'admin/bingo/relay', 'admin/bingo/iot', 'admin/bingo/guest', 'admin/bingo/parent', 'admin/status/channel_analysis' ] },
+	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/wifi', 'admin/bingo/relay', 'admin/bingo/iot', 'admin/bingo/guest', 'admin/bingo/parent', 'admin/bingo/acl', 'admin/status/channel_analysis' ] },
 	{ id: 'security', icon: 'shield', label: T('安全', 'Security'), mob: false,
 	  pages: [ 'admin/network/firewall', 'admin/status/nftables', 'admin/status/iptables', 'admin/system/admin' ] },
 	{ id: 'apps', icon: 'grid', label: T('应用', 'Apps'), mob: false, pages: [ 'admin/apps' ],

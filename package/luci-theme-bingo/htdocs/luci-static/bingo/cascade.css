@@ -984,3 +984,6 @@ body:has(.td-parent) .cbi-page-actions{display:none!important}
 #pc-tbl{width:100%;table-layout:fixed;border-collapse:collapse}
 #pc-tbl td{padding:4px 6px}
 body:has(.td-relay) .cbi-page-actions{display:none!important}
+body:has(.td-acl) .cbi-page-actions{display:none!important}
+#acl-tbl{width:100%;table-layout:fixed;border-collapse:collapse}
+#acl-tbl td{padding:4px 6px}

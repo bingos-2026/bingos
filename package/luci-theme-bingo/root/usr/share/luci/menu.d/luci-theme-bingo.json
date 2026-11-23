@@ -371,5 +371,25 @@
         }
       }
     }
+  },
+  "admin/bingo/acl": {
+    "title": "无线黑白名单",
+    "order": 15,
+    "action": {
+      "type": "view",
+      "path": "bingo/acl"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
   }
 }
