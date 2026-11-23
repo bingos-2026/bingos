@@ -33,7 +33,11 @@ const MODES = [
 
 return view.extend({
 	load() {
-		return L.resolveDefault(uci.load('wireless'), null).then(() => {
+		return Promise.all([
+			L.resolveDefault(uci.load('wireless'), null),
+			L.resolveDefault(uci.load('network'), null),
+			L.resolveDefault(uci.load('firewall'), null)
+		]).then(() => {
 			const s = uci.get('wireless', STA) || {};
 			const a = uci.get('wireless', AP) || {};
 			return {
@@ -128,22 +132,55 @@ return view.extend({
 			if (!ap) { td.toast(T('请填写放大后 Wi-Fi 名称')); return; }
 			if (apk.length < 8 || apk.length > 63) { td.toast(T('放大后 Wi-Fi 密码须为 8–63 位')); return; }
 		}
-		return uci.load('wireless').then(() => {
+		return Promise.all([
+			L.resolveDefault(uci.load('wireless'), null),
+			L.resolveDefault(uci.load('network'), null),
+			L.resolveDefault(uci.load('firewall'), null)
+		]).then(() => {
 			const rd = radios();
 			const back = rd['5g'];
 			const ampl = rd['2g'];
 			if (!back || !ampl) { td.toast(T('无线频段缺失，无法配置中继')); return; }
+			/* 中继 WWAN：STA 独立网段 + NAT（4addr 依赖上游，普通路由器不支持；
+			 * relay 模式走 routed repeater，wds 模式仍桥接 lan） */
+			const WWAN = 'relay_wwan', ZWAN = 'relaywwan', FWD = 'fwd_relaywwan';
+			const setupWwan = (net, zone, fwd) => {
+				if (!uci.get('network', net)) uci.add('network', 'interface', net);
+				uci.set('network', net, 'proto', 'dhcp');
+				uci.set('network', net, 'device', '');
+				if (!uci.get('firewall', zone)) uci.add('firewall', 'zone', zone);
+				uci.set('firewall', zone, 'name', 'relaywwan');
+				uci.set('firewall', zone, 'list', 'network', net);
+				uci.set('firewall', zone, 'input', 'reject');
+				uci.set('firewall', zone, 'forward', 'reject');
+				uci.set('firewall', zone, 'output', 'accept');
+				uci.set('firewall', zone, 'masq', '1');
+				uci.set('firewall', zone, 'mtu_fix', '1');
+				if (!uci.get('firewall', fwd)) uci.add('firewall', 'forwarding', fwd);
+				uci.set('firewall', fwd, 'src', 'lan');
+				uci.set('firewall', fwd, 'dest', 'relaywwan');
+			};
+			const cleanWwan = (net, zone, fwd) => {
+				uci.remove('network', net);
+				uci.remove('firewall', zone);
+				uci.remove('firewall', fwd);
+			};
 			if (on) {
 				if (!uci.get('wireless', STA)) uci.add('wireless', 'wifi-iface', STA);
 				uci.set('wireless', STA, 'device', back);
-				uci.set('wireless', STA, 'network', 'lan');
 				uci.set('wireless', STA, 'mode', 'sta');
 				uci.set('wireless', STA, 'ssid', up);
 				uci.set('wireless', STA, 'encryption', 'psk2');
 				uci.set('wireless', STA, 'key', upk);
 				uci.set('wireless', STA, 'relay_mode', md);
-				if (md == 'wds') uci.set('wireless', STA, 'wds', '1');
-				else uci.unset('wireless', STA, 'wds');
+				if (md == 'wds') {
+					uci.set('wireless', STA, 'network', 'lan');
+					uci.set('wireless', STA, 'wds', '1');
+				} else {
+					uci.unset('wireless', STA, 'wds');
+					uci.set('wireless', STA, 'network', WWAN);
+					setupWwan(WWAN, ZWAN, FWD);
+				}
 				if (!uci.get('wireless', AP)) uci.add('wireless', 'wifi-iface', AP);
 				uci.set('wireless', AP, 'device', ampl);
 				uci.set('wireless', AP, 'network', 'lan');
@@ -155,6 +192,7 @@ return view.extend({
 			} else {
 				uci.remove('wireless', STA);
 				uci.remove('wireless', AP);
+				cleanWwan(WWAN, ZWAN, FWD);
 			}
 			return uci.save().then(() => uci.apply(120, false)).then(() => {
 				document.getElementById('rl-result').innerHTML =

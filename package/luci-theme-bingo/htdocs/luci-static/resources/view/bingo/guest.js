@@ -153,6 +153,9 @@ return view.extend({
 				uci.remove('firewall', 'fwd_guest');
 			}
 			return uci.save().then(() => uci.apply(120, false)).then(() => {
+				/* netifd 同批 apply 时 guest 接口可能被无线重启禁掉：15s/40s 两次 ifup 兜底 */
+				window.setTimeout(() => { L.resolveDefault(callExec('/sbin/ifup', ['guest']), null); }, 15000);
+				window.setTimeout(() => { L.resolveDefault(callExec('/sbin/ifup', ['guest']), null); }, 40000);
 				document.getElementById('guest-result').innerHTML =
 					'<div class="alert-message info"><h4>' + esc(T('已保存，正在应用…', 'Saved, applying…')) + '</h4></div>';
 				return this._report(on);
