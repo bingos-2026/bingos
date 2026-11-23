@@ -105,8 +105,10 @@ return view.extend({
 			uci.set('parent_control', sid, 'enabled', tr.children[3].querySelector('select').value);
 		});
 		const list = rules();
+		const okIP = ip => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(ip) &&
+			ip.split('.').every(o => +o >= 0 && +o <= 255);
 		for (const r of list)
-			if (r.enabled && r.ip && !/^(\d{1,3}\.){3}\d{1,3}$/.test(r.ip)) {
+			if (r.enabled && r.ip && !okIP(r.ip)) {
 				td.toast(T('设备「', 'Device ') + r.name + T('」IP 格式不正确', '": invalid IP')); return;
 			}
 		/* 同步 firewall 具名规则：先清全部 pc*，再落当前启用项 */
@@ -115,15 +117,20 @@ return view.extend({
 				if ((s['.name'] || '').indexOf('pc_') === 0 || s['.name'] === 'pc_ctrl') uci.remove('firewall', s['.name']);
 			for (const r of list) {
 				if (!r.enabled || !r.ip) continue;
-				const sid = 'pc_' + (r.sid || 'x');
-				if (!uci.get('firewall', sid)) uci.add('firewall', 'rule', sid);
-				uci.set('firewall', sid, 'name', '家长控制-' + (r.name || r.ip));
-				uci.set('firewall', sid, 'src', 'lan');
-				uci.set('firewall', sid, 'src_ip', r.ip);
-				uci.set('firewall', sid, 'dest', 'wan');
-				uci.set('firewall', sid, 'proto', 'all');
-				uci.set('firewall', sid, 'target', 'REJECT');
-				uci.set('firewall', sid, 'set_mark', r.mark);
+				const base = 'pc_' + (r.sid || 'x');
+				const mkSid = base + '_mark', rjSid = base + '_rej';
+				const common = (sid, tgt) => {
+					if (!uci.get('firewall', sid)) uci.add('firewall', 'rule', sid);
+					uci.set('firewall', sid, 'name', '家长控制-' + (r.name || r.ip));
+					uci.set('firewall', sid, 'src', 'lan');
+					uci.set('firewall', sid, 'src_ip', r.ip);
+					uci.set('firewall', sid, 'dest', 'wan');
+					uci.set('firewall', sid, 'proto', 'all');
+					uci.set('firewall', sid, 'target', tgt);
+				};
+				common(mkSid, 'MARK');
+				uci.set('firewall', mkSid, 'set_mark', r.mark);
+				common(rjSid, 'REJECT');
 			}
 			return uci.save();
 		}).then(() => uci.apply(120, false)).then(() => {

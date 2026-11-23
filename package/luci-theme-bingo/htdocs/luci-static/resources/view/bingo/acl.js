@@ -17,10 +17,10 @@ return view.extend({
 	load() {
 		return L.resolveDefault(uci.load('wireless'), null).then(() => {
 			let mode = 'disable', macs = [];
-			for (const r of uci.sections('wireless', 'wifi-device')) {
-				const mf = r.macfilter || 'disable';
+			for (const i of uci.sections('wireless', 'wifi-iface')) {
+				const mf = i.macfilter || 'disable';
 				if (mode == 'disable' && mf != 'disable') mode = mf;
-				for (const m of (r.maclist || []))
+				for (const m of (i.maclist || []))
 					if (macs.indexOf(m.toLowerCase()) < 0) macs.push(m.toLowerCase());
 			}
 			return { mode: mode, macs: macs };
@@ -106,13 +106,17 @@ return view.extend({
 				if (!MACRE.test(m)) { td.toast(T('MAC 格式不正确：', 'Invalid MAC: ') + m); return; }
 		}
 		return uci.load('wireless').then(() => {
-			for (const r of uci.sections('wireless', 'wifi-device')) {
+			/* hostapd.sh 只从 wifi-iface(bss) 段读 macfilter —— 写到每个 radio 下的所有 iface */
+			const want = {};
+			for (const r of uci.sections('wireless', 'wifi-device')) want[r['.name']] = true;
+			for (const i of uci.sections('wireless', 'wifi-iface')) {
+				if (!want[i.device]) continue;
 				if (mode == 'disable') {
-					uci.unset('wireless', r['.name'], 'macfilter');
-					uci.unset('wireless', r['.name'], 'maclist');
+					uci.unset('wireless', i['.name'], 'macfilter');
+					uci.unset('wireless', i['.name'], 'maclist');
 				} else {
-					uci.set('wireless', r['.name'], 'macfilter', mode);
-					uci.set('wireless', r['.name'], 'maclist', macs);
+					uci.set('wireless', i['.name'], 'macfilter', mode);
+					uci.set('wireless', i['.name'], 'maclist', macs);
 				}
 			}
 			return uci.save().then(() => uci.apply(120, false)).then(() => {

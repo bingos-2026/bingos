@@ -14,12 +14,18 @@
 const T = td.T, esc = td.esc;
 const SEC2 = 'wifi_guest2g', SEC5 = 'wifi_guest5g';
 const callWlStatus = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
+const callExec = rpc.declare({ object: 'file', method: 'exec', params: ['command', 'params'], expect: {} });
 
 function guest_on() { return !!(uci.get('wireless', SEC2) || uci.get('wireless', SEC5)); }
 
 return view.extend({
 	load() {
-		return L.resolveDefault(uci.load('wireless'), null).then(() => {
+		return Promise.all([
+			L.resolveDefault(uci.load('wireless'), null),
+			L.resolveDefault(uci.load('network'), null),
+			L.resolveDefault(uci.load('dhcp'), null),
+			L.resolveDefault(uci.load('firewall'), null)
+		]).then(() => {
 			const s = uci.get('wireless', SEC2) || uci.get('wireless', SEC5) || {};
 			return { on: guest_on(), ssid: s.ssid || 'Openwrt-Guest', key: s.key || '9876543210', hidden: s.hidden == '1' };
 		});
@@ -98,7 +104,7 @@ return view.extend({
 			if (!ssid) { td.toast(T('请填写访客 Wi-Fi 名称')); return; }
 			if (key.length < 8 || key.length > 63) { td.toast(T('密码须为 8–63 位')); return; }
 		}
-		return uci.load('wireless').then(() => {
+		return uci.load(['wireless','network','dhcp','firewall']).then(() => {
 			const mk = (sec, radio, band) => {
 				if (!on) { uci.remove('wireless', sec); return; }
 				if (!uci.get('wireless', sec)) uci.add('wireless', 'wifi-iface', sec);

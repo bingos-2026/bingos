@@ -15,6 +15,7 @@
 const T = td.T, esc = td.esc;
 const STA = 'wifi_relay_sta', AP = 'wifi_relay_ap';
 const callWlStatus = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
+const callAssoc = rpc.declare({ object: 'iwinfo', method: 'assoclist', params: ['device'], expect: { results: [] } });
 
 function radios() {
 	const m = {};
@@ -27,7 +28,6 @@ function relay_on() { return !!uci.get('wireless', STA); }
 
 const MODES = [
 	{ v: 'relay', t: '无线中继（推荐，5G 回传 2.4G 放大）' },
-	{ v: 'same',  t: '同频放大（2.4G 回传并放大）' },
 	{ v: 'wds',   t: 'WDS 桥接（需上游支持 WDS）' }
 ];
 
@@ -98,14 +98,19 @@ return view.extend({
 		]);
 	},
 
-	_report() {
+	async _report() {
 		return new Promise(res => setTimeout(res, 8000)).then(() =>
-			L.resolveDefault(callWlStatus(), {}).then(s => {
+			L.resolveDefault(callWlStatus(), {}).then(async s => {
 				const el = document.getElementById('rl-status');
 				if (!el) return;
-				let sta = false;
+				let staIf = '';
 				for (const r in s) for (const i of (s[r].interfaces || []))
-					if (i.section == STA) sta = !!i.ifname && (i.config || {}).mode == 'sta';
+					if (i.section == STA && (i.config || {}).mode == 'sta') staIf = i.ifname || '';
+				let sta = false;
+				if (staIf) {
+					const al = await L.resolveDefault(callAssoc(staIf), []);
+					sta = (al || []).length > 0;
+				}
 				el.textContent = sta ? T('已连接上游，正在放大信号。', 'Connected to upstream.') : T('未连上上游，请检查名称/密码。', 'Not connected — check SSID/key.');
 			}));
 	},
@@ -125,8 +130,8 @@ return view.extend({
 		}
 		return uci.load('wireless').then(() => {
 			const rd = radios();
-			const back = (md == 'same') ? rd['2g'] : rd['5g'];
-			const ampl = (md == 'same') ? rd['2g'] : rd['2g'];
+			const back = rd['5g'];
+			const ampl = rd['2g'];
 			if (!back || !ampl) { td.toast(T('无线频段缺失，无法配置中继')); return; }
 			if (on) {
 				if (!uci.get('wireless', STA)) uci.add('wireless', 'wifi-iface', STA);

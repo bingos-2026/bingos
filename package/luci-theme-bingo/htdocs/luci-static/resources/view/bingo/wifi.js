@@ -17,7 +17,7 @@ const callWlStatus = rpc.declare({ object: 'network.wireless', method: 'status',
 
 const BANDS = [
 	{ key: '2g',  title: '2.4G', chans: ['auto', '1', '6', '11'],      bw: ['HT20', 'HT40'],  defChan: 'auto',  defBw: 'HT40',  pw: { eco: 13, bal: 20, wall: 23 } },
-	{ key: '5g',  title: '5G',   chans: ['auto', '36', '44', '149', '157'], bw: ['HT80'],    defChan: 'auto',  defBw: 'HT80',  pw: { eco: 13, bal: 20, wall: 23 } }
+	{ key: '5g',  title: '5G',   chans: ['auto', '36', '44', '149', '157'], bw: ['HE80', 'HT40'],    defChan: 'auto',  defBw: 'HT80',  pw: { eco: 13, bal: 20, wall: 23 } }
 ];
 
 return view.extend({
@@ -93,7 +93,7 @@ return view.extend({
 					[c == 'auto' ? T('自动', 'Auto') : '信道 ' + c])));
 			chanS.value = d.chan;
 			const bwS = E('select', { 'class': 'net-i' },
-				b.bw.map(w => E('option', { value: w, selected: d.bw == w ? '' : null }, [w])));
+				b.bw.map(w => E('option', { value: w, selected: d.bw == w ? '' : null }, [w == 'HT40' ? '40MHz' : '80MHz'])));
 			bwS.value = d.bw;
 			const pwS = E('select', { 'class': 'net-i' }, [
 				E('option', { value: '' }, [T('均衡（默认）', 'Balanced (default)')]),
