@@ -129,6 +129,11 @@ return view.extend({
 			const net = uci.get('network', 'guest');
 			if (on) {
 				if (!net) uci.add('network', 'interface', 'guest');
+				/* 独立 bridge 设备：无线重启/teardown 不影响 L3 接口（解决 guest up→down 循环） */
+				if (!uci.get('network', 'brguest')) uci.add('network', 'device', 'brguest');
+				uci.set('network', 'brguest', 'name', 'br-guest');
+				uci.set('network', 'brguest', 'type', 'bridge');
+				uci.set('network', 'guest', 'device', 'br-guest');
 				uci.set('network', 'guest', 'proto', 'static');
 				uci.set('network', 'guest', 'ipaddr', '192.168.9.1');
 				uci.set('network', 'guest', 'netmask', '255.255.255.0');
@@ -148,6 +153,7 @@ return view.extend({
 				uci.set('firewall', 'fwd_guest', 'dest', 'wan');
 			} else {
 				if (net) uci.remove('network', 'guest');
+				uci.remove('network', 'brguest');
 				uci.remove('dhcp', 'guest');
 				uci.remove('firewall', 'guest');
 				uci.remove('firewall', 'fwd_guest');

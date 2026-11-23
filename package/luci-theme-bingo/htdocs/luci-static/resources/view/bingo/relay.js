@@ -150,7 +150,7 @@ return view.extend({
 				uci.set('network', net, 'device', '');
 				if (!uci.get('firewall', zone)) uci.add('firewall', 'zone', zone);
 				uci.set('firewall', zone, 'name', 'relaywwan');
-				uci.set('firewall', zone, 'list', 'network', net);
+				uci.set('firewall', zone, 'network', net);
 				uci.set('firewall', zone, 'input', 'reject');
 				uci.set('firewall', zone, 'forward', 'reject');
 				uci.set('firewall', zone, 'output', 'accept');
