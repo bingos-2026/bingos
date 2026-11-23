@@ -179,6 +179,8 @@ return view.extend({
 			if (on) {
 				if (!uci.get('network', 'vpn')) uci.add('network', 'interface', 'vpn');
 				uci.set('network', 'vpn', 'proto', mode);
+				/* 切协议清理不相关字段 */
+				for (const o of ['server', 'username', 'password', 'private_key', 'address']) uci.unset('network', 'vpn', o);
 				if (mode == 'wireguard') {
 					uci.set('network', 'vpn', 'private_key', val('vpn-wg-key'));
 					uci.set('network', 'vpn', 'address', [ val('vpn-wg-addr') || '10.8.0.2/24' ]);

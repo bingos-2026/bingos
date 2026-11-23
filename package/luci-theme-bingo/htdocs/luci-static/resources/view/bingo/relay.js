@@ -195,6 +195,8 @@ return view.extend({
 				cleanWwan(WWAN, ZWAN, FWD);
 			}
 			return uci.save().then(() => uci.apply(120, false)).then(() => {
+				/* fw4 reload 不会回收已删 zone 的 nft 链：12s 后 restart 防火墙清理运行态 */
+				window.setTimeout(() => { L.resolveDefault(callExec('/etc/init.d/firewall', ['restart']), null); }, 12000);
 				document.getElementById('rl-result').innerHTML =
 					'<div class="alert-message info"><h4>' + esc(T('已保存，正在应用…', 'Saved, applying…')) + '</h4></div>';
 				if (on) return this._report();

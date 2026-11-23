@@ -159,6 +159,8 @@ return view.extend({
 				uci.remove('firewall', 'fwd_guest');
 			}
 			return uci.save().then(() => uci.apply(120, false)).then(() => {
+				/* fw4 reload 不回收已删 zone 的 nft 链：15s 后 restart 清理运行态 */
+				window.setTimeout(() => { L.resolveDefault(callExec('/etc/init.d/firewall', ['restart']), null); }, 15000);
 				/* netifd 同批 apply 时 guest 接口可能被无线重启禁掉：15s/40s 两次 ifup 兜底 */
 				window.setTimeout(() => { L.resolveDefault(callExec('/sbin/ifup', ['guest']), null); }, 15000);
 				window.setTimeout(() => { L.resolveDefault(callExec('/sbin/ifup', ['guest']), null); }, 40000);

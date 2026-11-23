@@ -8,7 +8,7 @@
 /* 网络诊断页 —— 网络 → 网络诊断。
  * 版式参照 TP-Link/小米诊断工具：三工具切换（Ping/路由追踪/域名解析）+ 目标输入
  * + 执行按钮 + 终端风格输出框，执行期间按钮转圈防重复提交。
- * 后端走 fs.exec（acl 白名单 /bin/ping、/bin/traceroute、/bin/nslookup），流式回读。 */
+ * 后端走 fs.exec（acl 白名单 /bin/ping、/bin/traceroute、/usr/bin/nslookup），流式回读。 */
 
 const T = td.T, esc = td.esc;
 
@@ -27,7 +27,7 @@ const callRead = rpc.declare({
 		const TOOLS = {
 			ping:   { label: T('Ping', 'Ping'), cmd: '/bin/ping', args: (t, hops) => ['-c', '4', '-W', '2', t], unit: T('次', 'times') },
 			trace:  { label: T('路由追踪', 'Traceroute'), cmd: '/bin/traceroute', args: (t, hops) => ['-n', '-m', String(hops), '-w', '1', t], unit: '' },
-			nslookup: { label: T('域名解析', 'NSLookup'), cmd: '/bin/nslookup', args: t => [t], unit: '' }
+			nslookup: { label: T('域名解析', 'NSLookup'), cmd: '/usr/bin/nslookup', args: t => [t], unit: '' }
 		};
 
 return view.extend({
@@ -65,8 +65,9 @@ return view.extend({
 			const tool = TOOLS[cur];
 			let hopsV = 10;
 			if (cur == 'trace') {
-				hopsV = +hops.value || 10;
-				if (hopsV < 1 || hopsV > 30) { td.toast(T('跳数须为 1–30', 'Hops must be 1-30')); return; }
+				const hv = Number(String(hops.value).trim());
+				if (!(hv >= 1 && hv <= 30 && hv === Math.floor(hv))) { td.toast(T('跳数须为 1–30 的整数', 'Hops must be an integer 1-30')); return; }
+				hopsV = hv;
 			}
 			out.textContent = '';
 			stat.textContent = T('诊断中…（路由追踪约 %s 秒）', 'Running… (traceroute may take ~%s s)').replace('%s', String(hopsV * 3));

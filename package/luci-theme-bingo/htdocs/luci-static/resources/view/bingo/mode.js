@@ -189,6 +189,7 @@ return view.extend({
 			E('option', { value: 'auto' }, [T('自动获取（DHCP）', 'Automatic (DHCP)')]),
 			E('option', { value: 'static' }, [T('手动指定（Static）', 'Manual (Static IP)')])
 		]);
+		ifMode.value = 'auto';
 		const ifIp = E('input', { id: 'md-if-ip', 'class': 'net-i', type: 'text', placeholder: T('如 192.168.10.88', 'e.g. 192.168.10.88') });
 		const ifMask = E('input', { id: 'md-if-mask', 'class': 'net-i', type: 'text', value: '255.255.255.0' });
 		const ifGw = E('input', { id: 'md-if-gw', 'class': 'net-i', type: 'text', placeholder: T('网关（选填）', 'Gateway (optional)') });
