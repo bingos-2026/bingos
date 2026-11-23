@@ -291,5 +291,25 @@
         }
       }
     }
+  },
+  "admin/bingo/wifi": {
+    "title": "Wi-Fi",
+    "order": 4,
+    "action": {
+      "type": "view",
+      "path": "bingo/wifi"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
   }
 }

@@ -978,3 +978,4 @@ body:has(.td-route) .cbi-page-actions{display:none!important}
 .diag-stat{color:var(--ink-3);font-size:13px;margin-left:12px}
 .diag-actions{display:flex;align-items:center;margin-top:4px}
 body:has(.td-iot) .cbi-page-actions{display:none!important}
+body:has(.td-wifi) .cbi-page-actions{display:none!important}

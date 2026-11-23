@@ -64,10 +64,10 @@ const GROUPS = [
 	{ id: 'wizard', icon: 'wand', label: T('向导', 'Wizard'), pages: [ 'admin/bingo/wizard' ] },
 	{ id: 'devices', icon: 'devices', label: T('设备', 'Devices'), pages: [ 'admin/clients' ] },
 	{ id: 'network', icon: 'globe', label: T('网络', 'Network'),
-	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn', 'admin/bingo/route', 'admin/bingo/iot', 'admin/bingo/multiwan', 'admin/network/dns', 'admin/bingo/diagnostics' ],
+	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/wifi', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn', 'admin/bingo/route', 'admin/bingo/iot', 'admin/bingo/multiwan', 'admin/network/dns', 'admin/bingo/diagnostics' ],
 	  more: [ 'admin/network/switch' ],
 	  prefix: [ 'admin/network' ] },
-	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/network/wireless', 'admin/status/channel_analysis' ] },
+	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/wifi', 'admin/status/channel_analysis' ] },
 	{ id: 'security', icon: 'shield', label: T('安全', 'Security'), mob: false,
 	  pages: [ 'admin/network/firewall', 'admin/status/nftables', 'admin/status/iptables', 'admin/system/admin' ] },
 	{ id: 'apps', icon: 'grid', label: T('应用', 'Apps'), mob: false, pages: [ 'admin/apps' ],
@@ -88,7 +88,7 @@ const OWN_VIEW = /^(status|system|admin_status)\//, OWN_ALIAS = /^admin\/(status
  * 网络接口 → 互联网/局域网页；DHCP/DNS → 局域网页；
  * mwan3 原生配置/状态页 → 多WAN 简化页（高级用户可直达 admin/network/mwan3）。 */
 const HIDDEN = { 'admin/network/network': 1, 'admin/network/dhcp': 1, 'admin/network/mwan3': 1, 'admin/status/mwan3': 1,
-	'admin/network/routes': 1, 'admin/status/routes': 1, 'admin/status/routesj': 1,
+	'admin/network/routes': 1, 'admin/status/routes': 1, 'admin/status/routesj': 1, 'admin/network/wireless': 1,
 	'admin/network/diagnostics': 1 };
 
 function own(node) {
