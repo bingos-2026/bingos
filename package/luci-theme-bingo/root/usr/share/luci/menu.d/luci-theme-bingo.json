@@ -311,5 +311,65 @@
         }
       }
     }
+  },
+  "admin/bingo/guest": {
+    "title": "访客网络",
+    "order": 12,
+    "action": {
+      "type": "view",
+      "path": "bingo/guest"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/parent": {
+    "title": "家长控制",
+    "order": 13,
+    "action": {
+      "type": "view",
+      "path": "bingo/parent"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/relay": {
+    "title": "中继",
+    "order": 14,
+    "action": {
+      "type": "view",
+      "path": "bingo/relay"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
   }
 }

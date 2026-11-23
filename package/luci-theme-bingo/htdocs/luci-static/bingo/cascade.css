@@ -979,3 +979,8 @@ body:has(.td-route) .cbi-page-actions{display:none!important}
 .diag-actions{display:flex;align-items:center;margin-top:4px}
 body:has(.td-iot) .cbi-page-actions{display:none!important}
 body:has(.td-wifi) .cbi-page-actions{display:none!important}
+body:has(.td-guest) .cbi-page-actions{display:none!important}
+body:has(.td-parent) .cbi-page-actions{display:none!important}
+#pc-tbl{width:100%;table-layout:fixed;border-collapse:collapse}
+#pc-tbl td{padding:4px 6px}
+body:has(.td-relay) .cbi-page-actions{display:none!important}

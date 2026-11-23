@@ -1,0 +1,161 @@
+'use strict';
+'require view';
+'require ui';
+'require uci';
+'require rpc';
+'require bingo.common as td';
+
+/* 中继页 —— Wi-Fi 组第二个子页（Wi-Fi 之后）。
+ * 三种模式（netifd 原生 STA+AP，无 relayd 依赖）：
+ *  1) 无线中继（推荐）：5G STA 回传 + 2.4G AP 放大（不同频段，稳定）
+ *  2) 同频放大：2.4G STA + 2.4G AP（同频，覆盖近处，速率减半）
+ *  3) WDS 桥接：5G STA(wds=1) 回传 + 2.4G AP，与上游 AP 同品牌 WDS 兼容最佳
+ * 具名段 wifi_relay_sta / wifi_relay_ap，关闭整段还原，不影响其它无线段。 */
+
+const T = td.T, esc = td.esc;
+const STA = 'wifi_relay_sta', AP = 'wifi_relay_ap';
+const callWlStatus = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
+
+function radios() {
+	const m = {};
+	for (const r of uci.sections('wireless', 'wifi-device'))
+		if (r.band == '2g') m['2g'] = r['.name'];
+		else if (r.band == '5g') m['5g'] = r['.name'];
+	return m;
+}
+function relay_on() { return !!uci.get('wireless', STA); }
+
+const MODES = [
+	{ v: 'relay', t: '无线中继（推荐，5G 回传 2.4G 放大）' },
+	{ v: 'same',  t: '同频放大（2.4G 回传并放大）' },
+	{ v: 'wds',   t: 'WDS 桥接（需上游支持 WDS）' }
+];
+
+return view.extend({
+	load() {
+		return L.resolveDefault(uci.load('wireless'), null).then(() => {
+			const s = uci.get('wireless', STA) || {};
+			const a = uci.get('wireless', AP) || {};
+			return {
+				on: relay_on(),
+				mode: s.relay_mode || 'relay',
+				upSsid: s.ssid || '', upKey: s.key || '',
+				apSsid: a.ssid || 'Openwrt-Relay', apKey: a.key || '9876543210'
+			};
+		});
+	},
+
+	render(data) {
+		const en = E('select', { id: 'rl-en', 'class': 'net-i' }, [
+			E('option', { value: 'off' }, [T('关闭', 'Off')]),
+			E('option', { value: 'on' }, [T('开启', 'On')])
+		]);
+		en.value = data.on ? 'on' : 'off';
+		const mode = E('select', { id: 'rl-mode', 'class': 'net-i' }, MODES.map(m => E('option', { value: m.v }, [T(m.t)])));
+		mode.value = data.mode;
+		const fld = (id, label, value, type) =>
+			E('div', { 'class': 'net-f' }, [
+				E('label', { 'for': id }, [label]),
+				E('input', { id: id, 'class': 'net-i', type: type || 'text', value: value || '' })
+			]);
+		const st = E('div', { 'class': 'net-f' }, [
+			E('label', {}, [T('连接状态', 'Status')]),
+			E('span', { 'class': 'td-v6-val', id: 'rl-status' }, ['—'])
+		]);
+		const settingSec = E('section', { 'class': 'td-card td-sect' }, [
+			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('中继参数', 'Relay settings')])]),
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'rl-mode' }, [T('中继模式', 'Mode')]), mode]),
+			fld('rl-up', T('上游 Wi-Fi 名称', 'Upstream SSID'), data.upSsid),
+			E('div', { 'class': 'net-f' }, [
+				E('label', { 'for': 'rl-upk' }, [T('上游 Wi-Fi 密码', 'Upstream key')]),
+				E('input', { id: 'rl-upk', 'class': 'net-i', type: 'password', value: data.upKey })
+			]),
+			fld('rl-ap', T('放大后 Wi-Fi 名称', 'Relayed SSID'), data.apSsid),
+			E('div', { 'class': 'net-f' }, [
+				E('label', { 'for': 'rl-apk' }, [T('放大后 Wi-Fi 密码', 'Relayed key')]),
+				E('input', { id: 'rl-apk', 'class': 'net-i', type: 'password', value: data.apKey })
+			])
+		]);
+		const sync = () => { settingSec.style.display = (en.value == 'on') ? '' : 'none'; };
+		this._ctx = { en: en, mode: mode };
+		en.addEventListener('change', sync); sync();
+
+		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' }, [T('保存并应用', 'Save and apply')]);
+		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
+
+		return E('div', { 'class': 'td-relay' }, [
+			E('div', { 'class': 'td-head' }, [
+				E('h1', {}, [T('中继', 'Relay')]),
+				E('small', {}, [T('把现有 Wi-Fi 信号放大扩展。推荐无线中继：5G 回传、2.4G 放大，速度与稳定性兼得。', 'Extend an existing Wi-Fi. Recommended: 5G backhaul + 2.4G relay.')])
+			]),
+			E('section', { 'class': 'td-card td-sect' }, [
+				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('中继功能', 'Relay support')])]),
+				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'rl-en' }, [T('中继开关', 'Relay switch')]), en]),
+				st
+			]),
+			settingSec, applyBtn,
+			E('div', { id: 'rl-result' })
+		]);
+	},
+
+	_report() {
+		return new Promise(res => setTimeout(res, 8000)).then(() =>
+			L.resolveDefault(callWlStatus(), {}).then(s => {
+				const el = document.getElementById('rl-status');
+				if (!el) return;
+				let sta = false;
+				for (const r in s) for (const i of (s[r].interfaces || []))
+					if (i.section == STA) sta = !!i.ifname && (i.config || {}).mode == 'sta';
+				el.textContent = sta ? T('已连接上游，正在放大信号。', 'Connected to upstream.') : T('未连上上游，请检查名称/密码。', 'Not connected — check SSID/key.');
+			}));
+	},
+
+	apply() {
+		const on = this._ctx.en.value == 'on';
+		const md = this._ctx.mode.value;
+		const up = document.getElementById('rl-up').value.trim();
+		const upk = document.getElementById('rl-upk').value;
+		const ap = document.getElementById('rl-ap').value.trim();
+		const apk = document.getElementById('rl-apk').value;
+		if (on) {
+			if (!up) { td.toast(T('请填写上游 Wi-Fi 名称')); return; }
+			if (!upk) { td.toast(T('请填写上游 Wi-Fi 密码')); return; }
+			if (!ap) { td.toast(T('请填写放大后 Wi-Fi 名称')); return; }
+			if (apk.length < 8 || apk.length > 63) { td.toast(T('放大后 Wi-Fi 密码须为 8–63 位')); return; }
+		}
+		return uci.load('wireless').then(() => {
+			const rd = radios();
+			const back = (md == 'same') ? rd['2g'] : rd['5g'];
+			const ampl = (md == 'same') ? rd['2g'] : rd['2g'];
+			if (!back || !ampl) { td.toast(T('无线频段缺失，无法配置中继')); return; }
+			if (on) {
+				if (!uci.get('wireless', STA)) uci.add('wireless', 'wifi-iface', STA);
+				uci.set('wireless', STA, 'device', back);
+				uci.set('wireless', STA, 'network', 'lan');
+				uci.set('wireless', STA, 'mode', 'sta');
+				uci.set('wireless', STA, 'ssid', up);
+				uci.set('wireless', STA, 'encryption', 'psk2');
+				uci.set('wireless', STA, 'key', upk);
+				uci.set('wireless', STA, 'relay_mode', md);
+				if (md == 'wds') uci.set('wireless', STA, 'wds', '1');
+				else uci.unset('wireless', STA, 'wds');
+				if (!uci.get('wireless', AP)) uci.add('wireless', 'wifi-iface', AP);
+				uci.set('wireless', AP, 'device', ampl);
+				uci.set('wireless', AP, 'network', 'lan');
+				uci.set('wireless', AP, 'mode', 'ap');
+				uci.set('wireless', AP, 'ssid', ap);
+				uci.set('wireless', AP, 'encryption', 'psk2');
+				uci.set('wireless', AP, 'key', apk);
+				uci.set('wireless', AP, 'disabled', '0');
+			} else {
+				uci.remove('wireless', STA);
+				uci.remove('wireless', AP);
+			}
+			return uci.save().then(() => uci.apply(120, false)).then(() => {
+				document.getElementById('rl-result').innerHTML =
+					'<div class="alert-message info"><h4>' + esc(T('已保存，正在应用…', 'Saved, applying…')) + '</h4></div>';
+				if (on) return this._report();
+			}).catch(e => td.toast(T('应用失败：', 'Apply failed: ') + (e && e.message ? e.message : e)));
+		});
+	}
+});
