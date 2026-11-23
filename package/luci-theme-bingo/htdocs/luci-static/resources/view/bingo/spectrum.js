@@ -125,7 +125,6 @@ return view.extend({
 			E('section', { 'class': 'td-card td-sect' }, [tbl]),
 			E('div', { id: 'spec-result' })
 		].slice());
-		window.setTimeout(() => this._ctx.refresh(), 1500);
-		window.setTimeout(() => { if (!document.querySelectorAll('#spec-tbody tr').length) this._ctx.refresh(); }, 6000);
+		/* 首扫由用户点「刷新」触发：mtwifi 驱动下初始自动扫描可能挂起，手动刷新稳定 */
 	}
 });
