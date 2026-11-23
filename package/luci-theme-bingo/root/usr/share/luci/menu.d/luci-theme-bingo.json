@@ -271,5 +271,25 @@
         }
       }
     }
+  },
+  "admin/bingo/iot": {
+    "title": "物联网",
+    "order": 11,
+    "action": {
+      "type": "view",
+      "path": "bingo/iot"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
   }
 }

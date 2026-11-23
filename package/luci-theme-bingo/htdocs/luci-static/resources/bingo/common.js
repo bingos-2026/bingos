@@ -64,7 +64,7 @@ const GROUPS = [
 	{ id: 'wizard', icon: 'wand', label: T('向导', 'Wizard'), pages: [ 'admin/bingo/wizard' ] },
 	{ id: 'devices', icon: 'devices', label: T('设备', 'Devices'), pages: [ 'admin/clients' ] },
 	{ id: 'network', icon: 'globe', label: T('网络', 'Network'),
-	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn', 'admin/bingo/route', 'admin/bingo/multiwan', 'admin/network/dns', 'admin/bingo/diagnostics' ],
+	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn', 'admin/bingo/route', 'admin/bingo/iot', 'admin/bingo/multiwan', 'admin/network/dns', 'admin/bingo/diagnostics' ],
 	  more: [ 'admin/network/switch' ],
 	  prefix: [ 'admin/network' ] },
 	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/network/wireless', 'admin/status/channel_analysis' ] },
