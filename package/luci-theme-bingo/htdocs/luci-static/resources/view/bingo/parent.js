@@ -38,7 +38,7 @@ return view.extend({
 					E('option', { value: '0' }, [T('停用', 'Off')])
 				]);
 				sw.value = r.enabled ? '1' : '0';
-				const tr = E('tr', { 'class': 'rt-row' }, [
+				const tr = E('tr', { 'class': 'rt-row', 'data-sid': r.sid }, [
 					E('td', {}, [E('input', { 'class': 'net-i', value: r.name, placeholder: T('设备名，如：孩子的手机', 'Device name') })]),
 					E('td', {}, [E('input', { 'class': 'net-i', value: r.ip, placeholder: '192.168.1.100' })]),
 					E('td', { style: 'color:#888' }, [r.mark || '—']),
@@ -95,6 +95,15 @@ return view.extend({
 	},
 
 	apply() {
+		/* 统一从 DOM 收集（不依赖行内 change/input 监听） */
+		document.querySelectorAll('#pc-tbody tr').forEach(tr => {
+			if (tr.children.length < 5) return;
+			const sid = tr.dataset.sid;
+			if (!sid) return;
+			uci.set('parent_control', sid, 'name', tr.children[0].querySelector('input').value.trim());
+			uci.set('parent_control', sid, 'ip', tr.children[1].querySelector('input').value.trim());
+			uci.set('parent_control', sid, 'enabled', tr.children[3].querySelector('select').value);
+		});
 		const list = rules();
 		for (const r of list)
 			if (r.enabled && r.ip && !/^(\d{1,3}\.){3}\d{1,3}$/.test(r.ip)) {
