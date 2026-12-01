@@ -623,15 +623,17 @@ return view.extend({
 		const hasRelay = this.s.relay && this.s.relay.exists;
 		const W = 600, H = 160, L = 46, R = 6, T_Pad = 10, B = 16;   // 留出刻度文字的边距（T_Pad=顶边距，勿用 T，避免遮蔽翻译函数）；绘图区加高让曲线占比更大
 		const all = hasRelay ? down.concat(up, rdown, rup) : down.concat(up);
-		/* 纵轴上限：数据峰值 ×1.15，再取整到 1/2/5×10^k 的"好看"刻度 */
+		/* 纵轴上限：随当前峰值自适应（20261201）——先按 rawMax/6 选刻度步长（细梯度 1/1.2/1.5/2/2.5/3/4/5/6/8/10），
+		 * 上限 = 步长 ×6。相比旧"1/2/5×10^k 取整"跨度最多收紧一半，曲线始终占图高 ~85% 以上不被压扁。 */
 		const rawMax = Math.max(1, ...all) * 1.15;
-		const unitMax = td.rate(rawMax, this.s.inBytes);
+		const unitMax = td.rate(rawMax / 6, this.s.inBytes);
 		const pow = Math.pow(10, Math.max(0, String(Math.floor(+unitMax[0] || 1)).length - 1));
 		const lead = +unitMax[0] / pow;
-		const nice = (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * pow * (unitMax[1] == 'bps' ? 1
+		const LAD = [ 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 ];
+		const step = (LAD.find(x => x >= lead) || 10) * pow * (unitMax[1] == 'bps' ? 1
 			: unitMax[1] == 'Kbps' || unitMax[1] == 'KB/s' ? 1e3
 			: unitMax[1] == 'Mbps' || unitMax[1] == 'MB/s' ? 1e6 : 1e9);
-		const max = nice;
+		const max = step * 6;
 		const X = i => L + i * (W - L - R) / (N - 1);
 		const Y = v => H - B - (Math.max(0, v) / max) * (H - T_Pad - B);
 		const curve = (a, close) => {
