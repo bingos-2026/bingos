@@ -9,14 +9,14 @@
 
 	const boardinfo = ubus.call('system', 'board') ?? {};
 	const conf = uci.get_all('bingo', 'main') ?? {};
-	const palette = (conf.palette in [ 'clay', 'celadon', 'mist', 'dusk', 'graphite' ]) ? conf.palette : 'clay';
+	const palette = (conf.palette in [ 'indigo', 'clay', 'celadon', 'mist', 'dusk', 'graphite' ]) ? conf.palette : 'indigo';
 	const mode = (conf.mode in [ 'light', 'dark', 'auto' ]) ? conf.mode : 'auto';
 	const zh = !!match(dispatcher.lang ?? '', /^zh/);
 	const T = (z, e) => zh ? z : e;
-	const ver = '1.0.18.36'; /* 跟随 PKG_RELEASE 递增，确保升级后浏览器强制拉取新 CSS/图标 */
+	const ver = '20261201e'; /* 跟随 PKG_RELEASE 递增，确保升级后浏览器强制拉取新 CSS/图标 */
 	const hostname = striptags(boardinfo.hostname ?? 'OpenWrt');
 	/* 品牌文案：与主机名解耦，读 bingo.main.brand；uci 为空时回退 Immortalwrt。此区域后续可换 LOGO 图片 */
-	const brand = striptags(conf.brand || 'Immortalwrt');
+	const brand = striptags(conf.brand || 'BingOS');
 	const model = striptags(boardModel(boardinfo));
 	const sprite = `${media}/icons.svg`;
 
@@ -28,6 +28,7 @@
 	<head>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+		<meta name="view-transition" content="same-origin">
 		<title>{{ striptags(`${hostname}${node ? ` · ${node.title}` : ''}`) }}</title>
 		<script>
 			(function(r){if(r.getAttribute('data-mode')!=='auto')return;var d=window.matchMedia('(prefers-color-scheme: dark)').matches;r.setAttribute('data-theme',d?'dark':'light');r.setAttribute('data-darkmode',d)})(document.documentElement);
