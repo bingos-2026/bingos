@@ -144,8 +144,8 @@ kbd{font:11px var(--sans);padding:1px 6px;border:1px solid var(--line);border-ra
 .td-pills:empty{display:none}
 .td-pills a{padding:8px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none;white-space:nowrap;font-size:14px;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
 .td-pills a:hover{background:var(--hover);color:var(--ink);text-decoration:none}
-/* 选中标签：主题色背景 + 深色文字（20261201，原 var(--ink) 黑底改主题风格） */
-.td-pills a.on{background:var(--accent);color:var(--on-accent);font-weight:600}
+/* 选中标签：主题色背景 + 白色文字（20261201，用户定稿：主题色底上白字更舒适） */
+.td-pills a.on{background:var(--accent);color:#fff;font-weight:600}
 .td-pills :is(.back,.fold){display:inline-flex;align-items:center;gap:4px;color:var(--ink-3)}
 .td-pills :is(.back,.fold) svg{width:15px;height:15px;transform:rotate(180deg)}
 .td-pills .fold svg{transform:rotate(90deg)}
@@ -209,7 +209,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn:focus-visible,.cbi-button:focus-visible{outline:0;box-shadow:0 0 0 4px var(--tint);border-color:var(--accent)}
 .btn:active,.cbi-button:active{transform:translateY(1px)}
 .btn[disabled],.cbi-button[disabled],button[disabled],input[disabled][type=button],input[disabled][type=submit]{opacity:.45;pointer-events:none;cursor:default}
-.btn.primary,.btn.important,.cbi-button-apply,.cbi-button-action.important,.cbi-button-positive.important,.cbi-section-actions .cbi-button-edit{background:var(--accent-2);border-color:var(--accent-2);color:var(--on-accent)!important}
+.btn.primary,.btn.important,.cbi-button-apply,.cbi-button-action.important,.cbi-button-positive.important,.cbi-section-actions .cbi-button-edit{background:var(--accent-2);border-color:var(--accent-2);color:#fff!important}
 .btn.primary:hover,.btn.important:hover,.cbi-button-apply:hover,.cbi-button-action.important:hover,.cbi-button-positive.important:hover,.cbi-section-actions .cbi-button-edit:hover{background:color-mix(in srgb,var(--accent-2) 86%,var(--ink));border-color:transparent}
 .cbi-button-positive,.cbi-button-save,.cbi-button-add,.cbi-button-fieldadd,.btn.success{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));background:var(--surface)}
 .cbi-button-positive:hover,.cbi-button-save:hover,.cbi-button-add:hover,.cbi-button-fieldadd:hover{background:var(--tint);border-color:var(--accent)}
