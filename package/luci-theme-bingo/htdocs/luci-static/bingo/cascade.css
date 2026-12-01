@@ -737,6 +737,8 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
    Phones get one column in reading order (--i). */
 .td-grid{display:flex;flex-direction:column;gap:18px}
 .td-pair{display:grid;gap:18px;min-width:0}
+/* 配对卡不互相拉伸：网络连接卡不跟随路由器状态卡高度，避免底部大片空白（20261201） */
+.td-pair{align-items:start}
 /* 两列宽度比例与顶部 7fr/5fr（网络连接/路由器状态）对齐，使每列与上方卡片宽度一致 */
 .td-cols{display:grid;grid-template-columns:7fr 5fr;gap:18px;min-width:0;align-items:stretch}
 .td-col{display:flex;flex-direction:column;gap:18px;min-width:0}
