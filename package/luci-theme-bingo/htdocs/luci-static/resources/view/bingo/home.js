@@ -174,7 +174,7 @@ return view.extend({
 					<div class="td-rings">
 						${this.ring('cpu', T('处理器', 'CPU'))}
 						${this.ring('mem', T('内存', 'Memory'))}
-						${this.ring('temp', T('温度', 'Temperature'), 'warm')}
+						${this.ring('temp', T('温度', 'Temperature'))}
 					</div>
 					<div class="td-tags" id="td-tags"></div>
 					<!-- 信息区：型号/版本/本地时间，标签加粗与值同行（20261201） -->
@@ -743,9 +743,10 @@ return view.extend({
 
 		if (this.s.temp != null) {
 			const t = this.s.temp;
+			/* 温度环与主题色一致（20261201）：不再按温度切换 warm/hot 橙红色 */
 			setRing('temp', t, Math.round(t) + '°C',
 				T('温度', 'Temp') + ' · ' + (t < 70 ? T('正常', 'normal') : t < 85 ? T('偏高', 'warm') : T('过热', 'hot')),
-				t < 85 ? 'warm' : 'hot');
+				'');
 		}
 		else setRing('temp', 0, '—');
 	},
