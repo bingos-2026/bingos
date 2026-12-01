@@ -179,6 +179,7 @@ return view.extend({
 			E('option', { value: 'manual' }, [T('手动输入', 'Enter manually')])
 		]);
 		const pass = E('input', { id: 'md-pass', 'class': 'net-i', type: 'password', value: '', placeholder: '' });
+		td.pwdEye(pass);
 		const passHint = E('span', { 'class': 'md-hint', id: 'md-pass-hint' });
 
 		const scanBtn = E('button', { 'class': 'btn', 'type': 'button' }, [T('重新扫描', 'Rescan')]);
@@ -293,6 +294,7 @@ return view.extend({
 			if (self._curMode == 'relay' || self._curMode == 'wisp') moveShared();
 		};
 		this.select = (id) => {
+			if (id == self._curMode) return;
 			self._curMode = id;
 			paint();
 			/* 进入中继/放大且下拉为空时自动扫一次 */
@@ -310,14 +312,14 @@ return view.extend({
 		syncSsidMode();
 
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' },
-			[T('切换并应用', 'Switch and apply')]);
+			[T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
 		this._ctx = { band: band, ssidMode: ssidMode, pass: pass, initialSsid: initialSsid };
 
 		const root = E('div', { 'class': 'td-mode' }, [
 			E('div', { 'class': 'td-head' }, [
 				E('h1', {}, [T('工作模式', 'Operation Mode')]),
-				E('small', {}, [T('选择整机的工作模式，切换后按当前模式呈现对应配置。', 'Pick how the device works; each mode shows its own settings.')])
+				E('small', {}, [T('选择整机的工作模式，点击保存并应用后生效。', 'Pick how the device works, then save and apply to take effect.')])
 			]),
 			E('div', { 'class': 'md-grid' }, cards),
 			routerCfg, apCfg, relayCfg, wispCfg,

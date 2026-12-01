@@ -156,8 +156,9 @@ return baseclass.extend({
 				document.querySelectorAll('.cbi-page-actions').forEach(bar => { bar.remove(); });
 				return;
 			}
-			/* 向导/Wi-Fi 自定义页（.td-wizard/.td-wifi）已自带保存按钮（20261201）：移除原生动作条与已注入的全局按钮 */
-			if (document.querySelector('.td-wizard, .td-wifi')) {
+			/* 页面自带保存按钮（bingo 自定义页统一 .btn.primary.large，20261201）：
+			 * 移除原生动作条与已注入的全局按钮，不再注入——覆盖向导/Wi-Fi/工作模式/网络各子页等所有自定义页 */
+			if (document.querySelector('#view .btn.primary.large')) {
 				document.querySelectorAll('.cbi-page-actions').forEach(bar => { bar.remove(); });
 				document.querySelectorAll('.bingo-global-save').forEach(b => { b.remove(); });
 				return;

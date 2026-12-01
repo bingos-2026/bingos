@@ -75,8 +75,9 @@ return view.extend({
 
 		const dnsRow = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-dns-mode' }, [T('DNS 服务器', 'DNS servers')]), dnsMode]);
 
-		/* ---- MTU：三种联网方式通用，留空=默认（跟随运营商） ---- */
-		const mtu = fld('net-mtu', T('MTU（字节，留空为默认）', 'MTU (bytes, empty = default)'), wan.mtu || '', '1500');
+		/* ---- MTU：三种联网方式通用；默认值=当前生效 MTU（自定义值>PPPoE 1492>其它 1500），留空恢复默认的入口改为清空后填标准值 ---- */
+		const mtuDefault = wan.mtu || (oldProto == 'pppoe' ? '1492' : '1500');
+		const mtu = fld('net-mtu', T('MTU（字节）', 'MTU (bytes)'), mtuDefault);
 
 		const sync = () => {
 			const p = proto.value;

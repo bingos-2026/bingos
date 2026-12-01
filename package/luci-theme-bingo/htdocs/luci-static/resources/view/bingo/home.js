@@ -119,7 +119,9 @@ return view.extend({
 			: '';
 		const nUp = (mode == 'side') ? nUpWire
 			: (relay.exists ? `<div class="td-up-multi">${nUpWire}${nUpRelay}</div>` : nUpWire);
-		const nMe = `<div class="td-node me"><div class="ic">${icon('router')}</div><b>${esc(board.hostname || 'OpenWrt')}</b><small id="td-router-role">${esc(mode == 'side' ? T('旁路由', 'Side router') : T('这台路由器', 'This router'))}</small></div>`;
+		/* 本机图标：设备含无线（有 radio）→ 无线路由器图标；纯有线 → 有线路由器图标（20261202） */
+		const meWifi = !!this.s.hasWifi;
+		const nMe = `<div class="td-node me"><div class="ic" id="td-me-icon">${icon(meWifi ? 'wifi' : 'router')}</div><b>${esc(board.hostname || 'OpenWrt')}</b><small id="td-router-role">${esc(mode == 'side' ? T('旁路由', 'Side router') : T('这台路由器', 'This router'))}</small></div>`;
 		const nDev = `<div class="td-node"><div class="ic">${icon('devices')}</div><b id="td-ndev">—</b><small id="td-ndev-s">&nbsp;</small></div>`;
 		const lUp = link(' id="td-link-up"', 'td-lat'), lLan = link('', 'td-lan-t');
 		const topo = mode == 'side' ? nMe + lUp + nUp + lLan + nDev : nUp + lUp + nMe + lLan + nDev;
@@ -609,11 +611,16 @@ return view.extend({
 		this.paintRings();
 	},
 
-	/* 实时速率卡图例：随当前上行类型切换 有线/无线（20261201） */
+	/* 实时速率卡图例：随当前上行类型切换 有线/无线（20261201）；本机节点图标随是否含无线（20261202） */
 	paintRateLegend() {
 		const r = this.s.relay || {};
 		const wifi = this.s.mode == 'sta' || (r.exists && r.up);
 		this.set('td-lg-main-t', wifi ? T('无线', 'Wireless') : T('有线', 'Wired'));
+		const me = this.$('td-me-icon');
+		if (me && !!this.s.hasWifi != (me.dataset.wifi == '1')) {
+			me.dataset.wifi = this.s.hasWifi ? '1' : '0';
+			me.innerHTML = icon(this.s.hasWifi ? 'wifi' : 'router');
+		}
 	},
 
 	/* ---------- 实时速率图表：纵轴刻度（自适应 1/2/5 取整）+ 横轴时间刻度 + 有线/中继双曲线 ---------- */
