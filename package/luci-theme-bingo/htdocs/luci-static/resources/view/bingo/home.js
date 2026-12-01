@@ -647,13 +647,18 @@ return view.extend({
 		};
 
 		const g = id => svg.querySelector('#' + id);
+		/* SVG 用 preserveAspectRatio="none" 横纵独立缩放（卡片被拉高时 scaleY 可达 2.4+），
+		 * 刻度文字会被纵向拉长变形。逐个 text 反向补偿 scale(1/sx,1/sy)，恢复真实字号（20261201）。 */
+		const box = svg.getBoundingClientRect();
+		const sx = box.width / W || 1, sy = box.height / H || 1;
 		const setText = (grp, items) => {
 			/* 刻度文字直接重建（数量固定，重建开销可忽略；注意 svg 命名空间） */
 			grp.textContent = '';
 			for (const [ x, y, txt, anchor ] of items) {
 				const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-				t.setAttribute('x', x); t.setAttribute('y', y);
+				t.setAttribute('x', 0); t.setAttribute('y', 0);
 				t.setAttribute('text-anchor', anchor || 'end');
+				t.setAttribute('transform', `translate(${x},${y}) scale(${1/sx},${1/sy})`);
 				t.textContent = txt;
 				grp.appendChild(t);
 			}
