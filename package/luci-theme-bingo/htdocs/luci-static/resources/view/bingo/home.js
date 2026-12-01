@@ -743,10 +743,10 @@ return view.extend({
 
 		if (this.s.temp != null) {
 			const t = this.s.temp;
-			/* 温度环与主题色一致（20261201）：不再按温度切换 warm/hot 橙红色 */
+			/* 温度分级颜色（同主题色系，见 cascade.css .fg.warm/.fg.hot）：正常=accent 偏高=accent-2 过热=靛蓝 */
 			setRing('temp', t, Math.round(t) + '°C',
 				T('温度', 'Temp') + ' · ' + (t < 70 ? T('正常', 'normal') : t < 85 ? T('偏高', 'warm') : T('过热', 'hot')),
-				'');
+				t < 70 ? '' : t < 85 ? 'warm' : 'hot');
 		}
 		else setRing('temp', 0, '—');
 	},

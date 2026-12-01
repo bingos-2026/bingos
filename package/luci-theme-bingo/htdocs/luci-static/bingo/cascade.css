@@ -892,8 +892,9 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-ring circle{fill:none;stroke-width:5}
 .td-ring .bg{stroke:var(--surface-2)}
 .td-ring .fg{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset var(--data) var(--ease)}
-.td-ring .fg.warm{stroke:var(--warn)}
-.td-ring .fg.hot{stroke:var(--bad)}
+/* 温度分级同色系（20261201）：正常=accent，偏高=accent-2（深一档），过热=更深的靛蓝 */
+.td-ring .fg.warm{stroke:var(--accent-2)}
+.td-ring .fg.hot{stroke:#4548C9}
 .td-ring b{font:500 20px/1 var(--serif);display:block}
 .td-ring small{color:var(--ink-3);font-size:12.5px;white-space:nowrap}
 @container (max-width:470px){.td-ring{flex-direction:column;text-align:center;gap:6px}}
