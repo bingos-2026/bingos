@@ -775,11 +775,11 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 /* 拓扑各列垂直居中：路由器/设备节点与左侧上行列对齐中线 */
 .td-topo{display:flex;align-items:center;gap:4px}
 .td-node{flex:0 0 auto;width:clamp(64px,22cqi,120px);display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0}
-.td-node .ic{--s:clamp(46px,13cqi,58px);width:var(--s);height:var(--s);border-radius:30%;display:grid;place-items:center;background:var(--surface-2);color:var(--ink-2)}
+.td-node .ic{--s:clamp(40px,11cqi,48px);width:var(--s);height:var(--s);border-radius:30%;display:grid;place-items:center;background:var(--surface-2);color:var(--ink-2)}
 .td-node.me .ic{background:var(--accent);color:var(--on-accent);box-shadow:0 10px 24px -12px var(--accent)}
 .td-node.bad .ic{background:var(--bad-soft);color:var(--bad)}
 .td-node .ic svg{width:24px;height:24px}
-.td-node b{font-weight:500;margin-top:10px;font-size:14px;max-width:100%;overflow-wrap:anywhere}
+.td-node b{font-weight:500;margin-top:6px;font-size:14px;max-width:100%;overflow-wrap:anywhere}
 .td-node small{color:var(--ink-3);font-size:13px;max-width:100%;overflow-wrap:anywhere}
 .td-link{flex:1 1 0;min-width:18px;display:flex;flex-direction:column;align-items:center;gap:6px;padding-top:clamp(6px,2.6cqi,12px)}
 .td-link .t{font-size:12px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:17px}
@@ -790,7 +790,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-link.down .ln{background:repeating-linear-gradient(90deg,var(--bad) 0 6px,transparent 6px 11px);opacity:.6}
 @keyframes td-flow{from{left:0;opacity:0}15%,85%{opacity:1}to{left:calc(100% - 8px);opacity:0}}
 @container (max-width:430px){.td-link .t{visibility:hidden}}
-.td-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px 8px;margin:22px 0 0;padding-top:18px;border-top:1px solid var(--line-soft)}
+.td-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px 8px;margin:12px 0 0;padding-top:12px;border-top:1px solid var(--line-soft)}
 .td-facts dt{font-size:13px;color:var(--ink-3);font-weight:400}
 .td-facts dd{font-size:14px;margin:4px 0 0;overflow-wrap:anywhere;color:var(--ink)}
 /* 多WAN 信息区分组标题（有线/无线中继）：独占一行，小标题+状态点（离线灰、在线绿色脉冲） */

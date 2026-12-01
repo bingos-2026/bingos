@@ -47,6 +47,7 @@ function cardOn(conf, key) {
 }
 
 const PALETTES = [
+	[ 'indigo',   T('星蓝', 'Indigo') ],
 	[ 'clay',     T('陶土', 'Clay') ],
 	[ 'celadon',  T('青瓷', 'Celadon') ],
 	[ 'mist',     T('雾蓝', 'Mist') ],
@@ -62,21 +63,26 @@ const PALETTES = [
 const GROUPS = [
 	{ id: 'home', icon: 'home', label: T('总览', 'Overview'), pages: [ 'admin/home' ] },
 	{ id: 'wizard', icon: 'wand', label: T('向导', 'Wizard'), pages: [ 'admin/bingo/wizard' ] },
-	{ id: 'devices', icon: 'devices', label: T('设备', 'Devices'), pages: [ 'admin/clients' ] },
+	{ id: 'devices', icon: 'devices', label: T('设备', 'Devices'),
+	  pages: [ 'admin/bingo/dhcplist', 'admin/bingo/online', 'admin/bingo/wclients', 'admin/bingo/staticip', 'admin/bingo/arptable' ] },
 	{ id: 'network', icon: 'globe', label: T('网络', 'Network'),
-	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn', 'admin/bingo/route', 'admin/bingo/multiwan', 'admin/network/dns', 'admin/bingo/diagnostics' ],
-	  more: [ 'admin/network/switch' ],
+	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn' ],
+	  more: [ 'admin/network/switch', 'admin/bingo/route', 'admin/network/dns', 'admin/bingo/diagnostics' ],
 	  prefix: [ 'admin/network' ] },
-	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/wifi', 'admin/bingo/relay', 'admin/bingo/iot', 'admin/bingo/guest', 'admin/bingo/parent', 'admin/bingo/acl', 'admin/bingo/spectrum' ] },
-	{ id: 'security', icon: 'shield', label: T('安全', 'Security'), mob: false,
-	  pages: [ 'admin/network/firewall', 'admin/status/nftables', 'admin/status/iptables', 'admin/system/admin' ] },
-	{ id: 'apps', icon: 'grid', label: T('应用', 'Apps'), mob: false, pages: [ 'admin/apps' ],
+	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/wifi', 'admin/bingo/relay', 'admin/bingo/guest', 'admin/bingo/parent', 'admin/bingo/iot' ],
+	  more: [ 'admin/bingo/acl', 'admin/bingo/spectrum' ] },
+	{ id: 'advanced', icon: 'sliders', label: T('高级', 'Advanced'), pages: [ 'admin/bingo/advpf', 'admin/bingo/advdmz', 'admin/bingo/advupnp', 'admin/bingo/advddns', 'admin/bingo/advqos', 'admin/bingo/accel' ] },
+	{ id: 'security', icon: 'shield', label: T('安全', 'Security'),
+	  pages: [ 'admin/bingo/secmgmt', 'admin/bingo/nattype', 'admin/bingo/secdns', 'admin/bingo/secipmac', 'admin/bingo/securl', 'admin/bingo/secfw' ] },
+	{ id: 'apps', icon: 'grid', label: T('应用', 'Apps'), mob: false,
+	  pages: [ 'admin/bingo/pkg' ],
 	  prefix: [ 'admin/services', 'admin/vpn', 'admin/nas', 'admin/docker', 'admin/statistics' ] },
 	{ id: 'system', icon: 'gear', label: T('系统', 'System'), short: T('更多', 'More'),
-	  pages: [ 'admin/system/system', 'admin/system/appearance', 'admin/status/overview', 'admin/status/logs',
-	           'admin/system/package-manager', 'admin/system/opkg', 'admin/system/flash', 'admin/system/reboot' ],
-	  more: [ 'admin/dashboard', 'admin/status/realtime', 'admin/system/crontab', 'admin/system/startup', 'admin/status/processes', 'admin/system/mounts',
-	          'admin/system/leds', 'admin/status/syslog', 'admin/status/dmesg', 'admin/status/dashboard' ],
+	  pages: [ 'admin/status/overview', 'admin/system/system', 'admin/bingo/time', 'admin/bingo/reboot', 'admin/bingo/backup', 'admin/bingo/sched' ],
+	/* more 中已隐藏：admin/system/mounts（挂载点，普通用户用不到） */
+	/* more 收敛 ≤6（20261130）：status/dashboard 与 dashboard 重复、processes 低频，移出显式清单（prefix 兜底仍在） */
+	  more: [ 'admin/bingo/logs', 'admin/dashboard', 'admin/status/realtime/load', 'admin/status/realtime/connections', 'admin/status/realtime/bandwidth', 'admin/status/realtime/wireless',
+	          'admin/system/leds', 'admin/system/crontab', 'admin/system/startup' ],
 	  prefix: [ 'admin/system', 'admin/status' ], own: true }
 ];
 
@@ -88,8 +94,17 @@ const OWN_VIEW = /^(status|system|admin_status)\//, OWN_ALIAS = /^admin\/(status
  * 网络接口 → 互联网/局域网页；DHCP/DNS → 局域网页；
  * mwan3 原生配置/状态页 → 多WAN 简化页（高级用户可直达 admin/network/mwan3）。 */
 const HIDDEN = { 'admin/network/network': 1, 'admin/network/dhcp': 1, 'admin/network/mwan3': 1, 'admin/status/mwan3': 1,
+	'admin/system/mounts': 1,
 	'admin/network/routes': 1, 'admin/status/routes': 1, 'admin/status/routesj': 1, 'admin/network/wireless': 1, 'admin/status/channel_analysis': 1,
-	'admin/network/diagnostics': 1 };
+	'admin/network/diagnostics': 1,
+	/* 原生防火墙/管理员页被安全组简化页替代（配置保留，URL 直达兜底） */
+	'admin/network/firewall': 1, 'admin/system/admin': 1,
+	/* 软件包页被应用组简化页（admin/bingo/pkg）替代 */
+	'admin/system/package-manager': 1, 'admin/system/opkg': 1,
+	/* 原生重启页被系统组重启子页（admin/bingo/reboot，含定时重启）替代 */
+	'admin/system/reboot': 1, 'admin/system/appearance': 1, 'admin/system/flash': 1,
+	'admin/status/logs': 1, 'admin/status/syslog': 1, 'admin/status/dmesg': 1,
+	'admin/status/iptables': 1 };
 
 function own(node) {
 	const a = (node && node.action) || {}, path = a.path || '';
@@ -97,16 +112,26 @@ function own(node) {
 }
 
 const LABELS = {
+	'admin/bingo/advanced': T('高级', 'Advanced'),
 	'admin/home': T('总览', 'Overview'),
 	'admin/dashboard': T('仪表盘', 'Dashboard'),
 	'admin/clients': T('设备', 'Devices'),
-	'admin/apps': T('全部应用', 'All apps'),
+	'admin/bingo/pkg': T('应用', 'Apps'),
+	'admin/bingo/sched': T('定时/启动', 'Schedules'),
+	'admin/bingo/reboot': T('重启', 'Reboot'),
+	'admin/bingo/accel': T('快速转发', 'Flow offload'),
+	'admin/bingo/nattype': T('NAT类型', 'NAT type'),
 	'admin/network/wireless': T('无线网络', 'Wireless'),
 	'admin/status/channel_analysis': T('信道分析', 'Channel analysis'),
 	'admin/bingo/internet': T('互联网', 'Internet'),
 	'admin/bingo/lan': T('局域网', 'LAN'),
 	'admin/bingo/ipv6': T('IPv6', 'IPv6'),
-	'admin/bingo/multiwan': T('多WAN', 'Multi-WAN'),
+	
+	'admin/bingo/secmgmt': T('管理安全', 'Admin security'),
+	'admin/bingo/secdns': T('DNS 安全', 'DNS security'),
+	'admin/bingo/secipmac': T('IP/MAC 过滤', 'IP/MAC filter'),
+	'admin/bingo/securl': T('网址过滤', 'URL filter'),
+	'admin/bingo/secfw': T('防火墙', 'Firewall'),
 	'admin/bingo/diagnostics': T('网络诊断', 'Diagnostics'),
 	'admin/network/routes': T('静态路由', 'Static routes'),
 	'admin/status/routes': T('路由表', 'Routing table'),
@@ -117,9 +142,14 @@ const LABELS = {
 	'admin/status/iptables': T('防火墙规则', 'Firewall status'),
 	'admin/system/admin': T('管理员', 'Administration'),
 	'admin/system/system': T('通用', 'General'),
-	'admin/system/appearance': T('外观与首页', 'Appearance'),
-	'admin/status/overview': T('运行状态', 'Status'),
-	'admin/status/realtime': T('实时监控', 'Realtime'),
+	'admin/bingo/time': T('时间', 'Time'),
+	'admin/bingo/backup': T('备份/升级', 'Backup & upgrade'),
+	'admin/bingo/logs': T('日志', 'Logs'),
+	'admin/status/overview': T('状态', 'Status'),
+	'admin/status/realtime/load': T('实时负载', 'Realtime load'),
+	'admin/status/realtime/connections': T('实时连接', 'Realtime connections'),
+	'admin/status/realtime/bandwidth': T('实时带宽', 'Realtime bandwidth'),
+	'admin/status/realtime/wireless': T('无线监控', 'Realtime wireless'),
 	'admin/status/logs': T('日志', 'Logs'),
 	'admin/status/processes': T('进程', 'Processes'),
 	'admin/system/package-manager': T('软件包', 'Software'),
@@ -160,6 +190,33 @@ function html(s) {
 	return t.content.childNodes.length == 1 ? t.content.firstChild : t.content;
 }
 
+/* 密码框小眼睛：点一下显示明文，再点一下回到掩码。
+ * 视图 render 阶段输入框还没挂进 DOM，用 rAF 循环兜底等挂载后插到输入框右侧。 */
+function pwdEye(input) {
+	const btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'btn-eye';
+	btn.setAttribute('aria-label', T('显示密码', 'Show password'));
+	btn.innerHTML = icon('eye');
+	btn.addEventListener('click', () => {
+		const show = input.type == 'password';
+		input.type = show ? 'text' : 'password';
+		btn.classList.toggle('on', show);
+		btn.setAttribute('aria-label', T(show ? '隐藏密码' : '显示密码', show ? 'Hide password' : 'Show password'));
+	});
+	const ins = () => {
+		if (input.isConnected && !btn.isConnected)
+			input.parentNode.insertBefore(btn, input.nextSibling);
+	};
+	ins();
+	if (!btn.isConnected) {
+		let n = 0;
+		const tick = () => { ins(); if (!btn.isConnected && ++n < 120) requestAnimationFrame(tick); };
+		requestAnimationFrame(tick);
+	}
+	return btn;
+}
+
 function title(path, node) {
 	if (LABELS[path])
 		return LABELS[path];
@@ -180,9 +237,11 @@ function menuHas(tree, path) {
 	return !!n;
 }
 
-/* The software page: package-manager since 24.10, opkg on 23.05; null when neither app is installed. */
+/* The software page: 应用组内置简化页（软件包）。原生 package-manager/opkg 在场才显示入口，
+ * 保证无这两个 app 的极简固件上不出现空入口。 */
 function software(tree) {
-	return [ 'system/package-manager', 'system/opkg' ].find(p => menuHas(tree, p)) || null;
+	const has = [ 'system/package-manager', 'system/opkg' ].some(p => menuHas(tree, p));
+	return has ? 'bingo/pkg' : null;
 }
 
 let menuPromise;
@@ -551,6 +610,8 @@ function clients(wifi, uplink) {
 			c.band = ap.band;
 			c.ssid = ap.ssid;
 			c.signal = s.signal;
+			c.tx_rate = ((s.tx || {}).rate || 0) / 1000;   /* 上行协商速率 Mbps */
+			c.rx_rate = ((s.rx || {}).rate || 0) / 1000;   /* 下行协商速率 Mbps */
 			c.link = Math.max((s.tx || {}).rate || 0, (s.rx || {}).rate || 0) / 1000;
 			c.since = s.connected_time;
 			c.name = c.name || h.name;
@@ -733,21 +794,14 @@ function connName(c) {
 	return c.conn == 'lan' ? T('局域网', 'LAN') : T('有线连接', 'Wired');
 }
 
-const DNS_NAMES = {
-	'223.5.5.5': T('阿里', 'AliDNS'), '223.6.6.6': T('阿里', 'AliDNS'),
-	'119.29.29.29': T('腾讯', 'DNSPod'), '119.28.28.28': T('腾讯', 'DNSPod'), '182.254.116.116': T('腾讯', 'DNSPod'),
-	'114.114.114.114': '114DNS', '114.114.115.115': '114DNS',
-	'180.76.76.76': T('百度', 'Baidu'), '1.1.1.1': 'Cloudflare', '1.0.0.1': 'Cloudflare',
-	'8.8.8.8': 'Google', '8.8.4.4': 'Google', '9.9.9.9': 'Quad9'
-};
+const DNS_NAMES = {}; /* 已废弃：DNS 行只显示 IP/上级路由名，不再映射厂商别名 */
 
 function dnsName(list, gw, gwName) {
-	const names = [];
-	(list || []).forEach(ip => {
-		const n = DNS_NAMES[ip] || (ip == gw ? gwName || T('上级路由', 'Upstream') : ip);
-		if (names.indexOf(n) < 0) names.push(n);
-	});
-	return names.slice(0, 2).join(' · ') || '—';
+	/* 只显示第一个 DNS（IP 或上级路由名），不再追加厂商别名（如"· 阿里"） */
+	const ip = (list || [])[0];
+	if (!ip) return '—';
+	if (ip == gw) return gwName || T('上级路由', 'Upstream');
+	return ip;
 }
 
 function netdev(text) {
@@ -771,11 +825,53 @@ function cpuStat(text) {
 const uciType = (config, type) => L.resolveDefault(callUciGetType(config, type), {});
 const uciSection = (config, section) => L.resolveDefault(callUciGet(config, section), {});
 
+
+/* 高级组子页统一页面骨架（严格对齐 relay/guest/iot 版式：td-head 大标题+small 说明 →
+ * section.td-card.td-sect 单卡 → btn primary large 保存 → 结果框 plain div）。
+ * apply: 返回 Promise<string>（成功提示文案），失败 throw 字符串/错误对象。 */
+function makePage(view, opts) {
+	const result = E('div', { 'class': 'td-hint' });
+	const saveBtn = E('button', { 'class': 'btn primary large bingo-global-save', 'style': 'margin-top:14px' }, [T('保存并应用', 'Save and apply')]);
+	saveBtn.addEventListener('click', () => {
+		if (saveBtn.disabled) return;
+		saveBtn.disabled = true;
+		result.textContent = T('正在保存…', 'Saving…');
+		Promise.resolve().then(() => opts.apply.call(view)).then(msg => {
+			result.textContent = msg || T('应用完成。', 'Done.');
+			/* 应用成功后刷新顶部「未保存的配置」徽标：框架只在页面加载时刷一次；
+			 * apply 提交可能有短暂延迟，取到空 changes 直接摘徽标，1.5s 后再兜底刷一次 */
+			const refreshBadge = () => L.uci.changes().then(c => {
+				const n = Object.keys(c || {}).reduce((a, k) => a + ((c[k] || []).length), 0);
+				if (n === 0) {
+					const el = document.querySelector('#indicators span[data-indicator="uci-changes"]');
+					if (el) el.remove();
+				} else if (L.ui && L.ui.changes && L.ui.changes.init) {
+					L.ui.changes.init();
+				}
+			}).catch(() => {});
+			try { refreshBadge(); window.setTimeout(refreshBadge, 1500); } catch (e) {}
+			saveBtn.disabled = false;
+		}).catch(e => {
+			result.textContent = T('应用失败：', 'Apply failed: ') + (e && e.message ? e.message : e);
+			saveBtn.disabled = false;
+		});
+	});
+	return E('div', { 'class': 'td-adv' }, [
+		E('div', { 'class': 'td-head' }, [
+			E('h1', {}, [opts.title]),
+			E('small', {}, [opts.desc || ''])
+		]),
+		E('section', { 'class': 'td-card td-sect' }, opts.body || []),
+		saveBtn,
+		result
+	]);
+}
+
 return baseclass.extend({
 	ZH: ZH, T: T,
 	active: ACTIVE,
 	PALETTES: PALETTES, OPT_IN: OPT_IN, words: words, cardOn: cardOn,
-	esc: esc, icon: icon, html: html,
+	esc: esc, icon: icon, html: html, pwdEye: pwdEye, makePage: makePage,
 	loadMenu: loadMenu, flatten: flatten, realNode: realNode, menuHas: menuHas, software: software, grouped: grouped, appIcon: appIcon, service: service,
 	loadSettings: loadSettings, saveSettings: saveSettings, applyLook: applyLook, toast: toast, motion: motion, leave: leave, press: press,
 	rate: rate, bytes: bytes, duration: duration, signal: signal, quality: quality, bandName: bandName, connName: connName,
