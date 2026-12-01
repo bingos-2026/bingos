@@ -55,7 +55,8 @@
 		<div class="td-app">
 			<aside class="td-side">
 				<a class="td-brand" href="{{ dispatcher.build_url('admin') }}">
-					{# 品牌位：bingo.main.brand（与主机名解耦，可单独修改）；后续此区域放置 LOGO #}
+					{# 品牌位：42px 波形 LOGO + bingo.main.brand（与主机名解耦）#}
+					<img class="td-brand-logo" src="{{ media }}/logo.svg?v={{ ver }}" alt="{{ brand }}" aria-hidden="true">
 					<b>{{ brand }}</b>
 				</a>
 				<button class="td-search" type="button" id="td-search" title="{{ T('搜索', 'Search') }}">
