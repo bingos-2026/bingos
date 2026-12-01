@@ -811,16 +811,16 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-rate.up small i{background:var(--second)}
 .td-rate.boot{margin-left:auto;text-align:right}.td-rate.boot small{justify-content:flex-end}.td-rate.boot span{font-size:14px;color:var(--ink-2);white-space:pre}
 /* 速率卡头部统计行：左侧「上行累计/下行累计」，右侧当前实时速率；数值加粗、标签弱化色 */
-.td-cls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 18px;margin:14px 0 4px;font-size:13px;color:var(--ink-3);white-space:nowrap}
-.td-cls span{display:inline-flex;align-items:center;gap:4px}
-.td-cls span i{width:8px;height:8px;border-radius:4px;background:var(--accent)}
+.td-cls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 18px;margin:14px 0 4px;font-size:12.5px;color:var(--ink-3);white-space:nowrap}
+.td-cls span{display:inline-flex;align-items:center;gap:5px}
+.td-cls span i{width:8px;height:8px;border-radius:3px;background:var(--accent)}
 .td-cls b{font-weight:600;color:var(--ink-2)}
 /* the chart takes whatever height the card has, so a taller neighbour never leaves a gap above it */
 .td-chart{display:block;margin:0 -24px -22px;padding-top:18px;width:calc(100% + 48px);flex:1 0 176px}
 
 /* 图表刻度文字：与整体 UI 一致（正文字体族、10px、弱化色，横轴同字号稍淡） */
 .td-chart .td-ax text{font:400 10px/1 var(--sans);fill:var(--ink-3)}
-.td-chart .td-ax#td-chart-x text{font-size:12px;fill:var(--ink-3);opacity:.85}
+.td-chart .td-ax#td-chart-x text{font-size:10px;fill:var(--ink-3);opacity:.85}
 
 /* 速率卡图例（独立于标题，卡片头部右侧小字）：有线实线 / 中继虚线 */
 .td-legend{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-3);white-space:nowrap}
@@ -831,7 +831,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 
 /* 路由器状态卡信息区：固定两列紧凑排版 */
 .td-sysfacts{grid-template-columns:minmax(0,1fr);gap:8px 18px;margin-top:14px;padding-top:14px}  /* 用户要求单列显示 */
-.td-sysfacts dd{font-size:14px}
+.td-sysfacts dd{font-size:13.5px}
 
 /* device rows */
 .td-dev{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line-soft);min-width:0}
@@ -881,7 +881,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-bar.full i{background:var(--warn)}
 
 /* system rings */
-.td-rings{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px}
+.td-rings{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:14px}
 .td-ring{display:flex;align-items:center;gap:12px;min-width:0}
 .td-ring svg{width:58px;height:58px;transform:rotate(-90deg);flex:none}
 .td-ring circle{fill:none;stroke-width:5}
@@ -890,7 +890,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-ring .fg.warm{stroke:var(--warn)}
 .td-ring .fg.hot{stroke:var(--bad)}
 .td-ring b{font:500 20px/1 var(--serif);display:block}
-.td-ring small{color:var(--ink-3);font-size:13px;white-space:nowrap}
+.td-ring small{color:var(--ink-3);font-size:12.5px;white-space:nowrap}
 @container (max-width:470px){.td-ring{flex-direction:column;text-align:center;gap:6px}}
 .td-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}.td-tags:empty{display:none}
 /* 路由器状态卡内的「存储空间」分隔小标题 */
