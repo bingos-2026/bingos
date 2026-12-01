@@ -110,7 +110,7 @@ return view.extend({
 		/* Topology follows how this box is wired: main router (upstream → this → devices) or
 		 * side router / AP, which hangs off the main router next to the other devices.
 		 * 多WAN（中继配置存在）：上级区域两行节点——有线（wan）+ 无线中继（wwan），状态各自联动。 */
-		const UP = { wan: [ 'modem', T('有线网络', 'Wired network') ], sta: [ 'wifi', T('上级 Wi‑Fi', 'Upstream Wi‑Fi') ], side: [ 'router', T('主路由', 'Main router') ] }[mode];
+		const UP = { wan: [ 'router', T('有线网络', 'Wired network') ], sta: [ 'wifi', T('无线网络', 'Wireless network') ], side: [ 'router', T('主路由', 'Main router') ] }[mode];
 		const link = (attr, tid) => `<div class="td-link"${attr}><span class="t" id="${tid}">&nbsp;</span><div class="ln"><i></i><i></i></div></div>`;
 		const nUpWire = `<div class="td-node" id="td-up-node"><div class="ic" id="td-up-icon">${icon(UP[0])}</div><b id="td-up-title">${esc(UP[1])}</b><small id="td-proto">—</small></div>`;
 		/* 中继节点：只有 relay.exists 时渲染；SSID 由 refreshSta() 异步补齐 */
@@ -299,8 +299,9 @@ return view.extend({
 		 * when the WAN reconnects or fails over to a different protocol. */
 		const dial = this.s.mode == 'wan' && w && w.proto == 'pppoe';
 		if (this.s.mode == 'wan') {
-			this.put(this.$('td-up-icon'), icon(dial ? 'globe' : 'modem'));
-			this.set('td-up-title', dial ? T('互联网', 'Internet') : T('有线网络', 'Wired network'));
+			/* 上级网络图标/标题固定：有线=有线路由器图标+「有线网络」（20261201，拨号态也统一文案） */
+			this.put(this.$('td-up-icon'), icon('router'));
+			this.set('td-up-title', T('有线网络', 'Wired network'));
 		}
 		this.set('td-router-role', this.s.mode == 'side' ? T('旁路由', 'Side router') : dial ? T('本机拨号', 'PPPoE dial-up') : T('这台路由器', 'This router'));
 
