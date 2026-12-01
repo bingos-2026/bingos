@@ -413,6 +413,8 @@ return view.extend({
 		const guest = aps.find(a => (a.network || []).some(x => /guest/i.test(x)));
 		/* A band with another name shows it on its tile. */
 		const tile = (label, value, sub, off) => `<div${off ? ' class="off"' : ''}><dt>${esc(label)}</dt><dd>${esc(value)}</dd>${sub ? `<dd>${esc(sub)}</dd>` : ''}</div>`;
+		/* labelHtml 版：SSID 部分加粗（20261201），调用方自行 esc */
+		const tileHtml = (labelHtml, value, sub, off) => `<div${off ? ' class="off"' : ''}><dt>${labelHtml}</dt><dd>${esc(value)}</dd>${sub ? `<dd>${esc(sub)}</dd>` : ''}</div>`;
 
 		/* 频段行逐行取各自 radio 上主 AP 的 SSID（radio0→2.4G 行、radio1→5G 行，按频段匹配不串行）；
 		 * 卡片头部汇总显示总连接台数，而不是某一个 SSID。 */
@@ -423,8 +425,8 @@ return view.extend({
 			const mine = aps.filter(a => a.radio == r && a != guest);
 			/* 本频段自己的 SSID：优先取该 radio 下第一个在线 AP 的 ssid，离线时取配置里的第一个 */
 			const own = (mine.find(a => a.up) || mine[0] || {}).ssid || '';
-			const label = td.bandName(c.band) + (own ? ' · ' + own : '');
-			return tile(label,
+			const label = td.bandName(c.band) + (own ? ' · <b>' + esc(own) + '</b>' : '');
+			return tileHtml(label,
 				on ? devs(mine.reduce((a, ap) => a + ap.stations.length, 0)) : T('已关闭', 'Off'),
 				on ? `${T('信道', 'Ch')} ${iw.channel || c.channel || 'auto'}${width ? ` · ${width} MHz` : ''}` : '', !on);
 		});
