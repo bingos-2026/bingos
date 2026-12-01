@@ -6,14 +6,12 @@
 {% include('header', { blank_page: true }) %}
 
 {%
-	import { model } from 'luci.bingo';
-
-	const board = ubus.call('system', 'board') ?? {};
 	const zh = !!match(dispatcher.lang ?? '', /^zh/);
 	const T = (z, e) => zh ? z : e;
 	const sprite = `${media}/icons.svg`;
 	const user = duser ?? 'root';
 	const custom = fuser && fuser != user;
+	const board = ubus.call('system', 'board') ?? {};
 -%}
 
 <div class="td-login">
@@ -21,8 +19,9 @@
 	<svg class="arcs" viewBox="0 0 600 600" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="600" cy="600" r="160"/><circle cx="600" cy="600" r="250"/><circle cx="600" cy="600" r="340"/><circle cx="600" cy="600" r="430"/><circle cx="600" cy="600" r="520"/></svg>
 
 	<form class="td-lbox" method="post" id="td-login">
+		<img class="td-logo" src="{{ media }}/logo.svg?v={{ ver }}" alt="{{ brand }}" aria-hidden="true">
 		<h1 class="td-serif">{{ T('欢迎回来', 'Welcome back') }}</h1>
-		<p class="td-sub">{{ striptags(board.hostname ?? 'OpenWrt') }} · {{ striptags(model(board)) }}</p>
+		<p class="td-sub">{{ striptags(board.hostname ?? 'OpenWrt') }}</p>
 
 		{% if (fuser): %}
 		<div class="td-lerr" role="alert">{{ T('密码不正确，请再试一次。', 'Wrong password, please try again.') }}</div>
@@ -44,7 +43,7 @@
 		<p class="td-luser" id="td-luser"{% if (custom): %} hidden{% endif %}>{{ T('将以', 'Signing in as') }} <b>{{ entityencode(user) }}</b> {{ T('身份登录', '') }} · <button type="button" id="td-switch">{{ T('换个用户', 'Other user') }}</button></p>
 	</form>
 
-	<div class="td-lfoot">{{ version.distname }} {{ version.distversion }} · {{ T('仅限局域网访问', 'Local network only') }}</div>
+	<div class="td-lfoot">{{ version.distname }} {{ version.distversion }} · BingOS</div>
 </div>
 
 <script>
