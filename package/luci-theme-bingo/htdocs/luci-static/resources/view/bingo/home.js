@@ -146,21 +146,19 @@ return view.extend({
 			: factRow(wanLabel, 'td-wanip') + factRow(T('网关延迟', 'Gateway latency'), 'td-ping')
 				+ factRow('DNS', 'td-dns') + factRow(T('已连接', 'Connected for'), 'td-wanup');
 
-		/* 图例：随当前上行类型显示 有线/无线（20261201，去掉累计流量行） */
+		/* 图例：下行速度/上行速度（bit/s），实心点=下行、空心圈=上行（20261201，参考智能网关） */
 		const rateCard = card('rate', 'k-rate', `
-					<div class="td-card-h"><h3>${esc(T('实时速率', 'Live traffic'))}</h3><span class="td-legend"><span id="td-lg-main"><i class="lg-wan"></i><span id="td-lg-main-t">${esc(T('有线', 'Wired'))}</span></span></span><span class="td-muted">${esc(T('最近 5 分钟', 'Last 5 minutes'))}</span></div>
+					<div class="td-card-h"><h3>${esc(T('实时速率', 'Live traffic'))}</h3><span class="td-legend"><span><i class="lg-down"></i>${esc(T('下行速度(bit/s)', 'Down (bit/s)'))}</span><span><i class="lg-up"></i>${esc(T('上行速度(bit/s)', 'Up (bit/s)'))}</span></span><span class="td-muted">${esc(T('最近 5 分钟', 'Last 5 minutes'))}</span></div>
 					<div class="td-rates">${rates}</div>
 					<svg class="td-chart" id="td-chart" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">
-						<defs><linearGradient id="td-gd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.26"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient><linearGradient id="td-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--second);stop-opacity:.18"/><stop offset="1" style="stop-color:var(--second);stop-opacity:0"/></linearGradient></defs>
+						<defs><!-- 渐变填充已移除（20261201 参考智能网关：纯线条） --></defs>
 						<g class="td-grid" id="td-chart-grid"></g>
 						<g class="td-ax" id="td-chart-y"></g>
 						<g class="td-ax" id="td-chart-x"></g>
-						<path id="td-chart-fill" fill="url(#td-gd)"/>
-						<path id="td-chart-relay-fill" fill="url(#td-gr)"/>
-						<path id="td-chart-wan" fill="none" style="stroke:var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
-						<path id="td-chart-wan-up" fill="none" style="stroke:var(--accent)" stroke-width="1.4" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
-						<path id="td-chart-relay" fill="none" style="stroke:var(--second)" stroke-width="2" vector-effect="non-scaling-stroke"/>
-						<path id="td-chart-relay-up" fill="none" style="stroke:var(--second)" stroke-width="1.4" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
+						<path id="td-chart-wan" fill="none" style="stroke:var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+						<path id="td-chart-wan-up" fill="none" style="stroke:var(--accent)" stroke-width="1.5" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
+						<path id="td-chart-relay" fill="none" style="stroke:var(--second)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+						<path id="td-chart-relay-up" fill="none" style="stroke:var(--second)" stroke-width="1.5" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
 					</svg>`);
 
 		/* 路由器状态卡移入顶部行（与网络连接并排）：三个环形图 + 特性标签，存储空间并入本卡（分隔小标题之后） */
@@ -664,7 +662,7 @@ return view.extend({
 			}
 		};
 
-		/* 纵轴：4 条水平网格线（25/50/75/100%），刻度标签颜色与有线曲线一致（accent） */
+		/* 纵轴：6 等分共 7 条刻度线（0..max），数值带单位（0/976.56K/1.90M…，参考智能网关 20261201） */
 		const grid = g('td-chart-grid'), gy = g('td-chart-y');
 		/* 纵轴刻度紧凑格式：沿用 td.rate 自适应 bps/Kbps/Mbps，只留单位首字母后缀（23.84M / 500K / 950），
 		 * 数值最多两位小数并去掉多余的 0，避免小数位过长挤占绘图区。 */
@@ -677,25 +675,17 @@ return view.extend({
 		};
 		if (grid) grid.textContent = '';
 		const yItems = [];
-		for (const f of [ 0.25, 0.5, 0.75, 1 ]) {
-			const y = Y(max * f);
-			if (grid) {
+		for (let k = 0; k <= 6; k++) {
+			const y = Y(max * k / 6);
+			if (grid && k > 0) {
 				const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
 				ln.setAttribute('x1', L); ln.setAttribute('x2', W - R);
 				ln.setAttribute('y1', y); ln.setAttribute('y2', y);
 				grid.appendChild(ln);
 			}
-			const [ nv, nu ] = td.rate(max * f, this.s.inBytes);
-			yItems.push([ L - 4, y + 3, yLabel(nv, nu) ]);
+			const [ nv, nu ] = td.rate(max * k / 6, this.s.inBytes);
+			yItems.push([ L - 4, y + 3, k == 0 ? '0' : yLabel(nv, nu) ]);
 		}
-		/* 底线 + 0 刻度 */
-		if (grid) {
-			const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-			ln.setAttribute('x1', L); ln.setAttribute('x2', W - R);
-			ln.setAttribute('y1', H - B); ln.setAttribute('y2', H - B);
-			grid.appendChild(ln);
-		}
-		yItems.push([ L - 4, H - B + 3, '0' ]);
 		if (gy) setText(gy, yItems);
 
 		/* 横轴：5 分钟窗口按 1 分钟一格共 6 个刻度，标签 HH:MM（20261201） */
@@ -714,15 +704,14 @@ return view.extend({
 		}
 
 		const set = (id, d) => { const el = g(id); if (el) el.setAttribute('d', d); };
-		set('td-chart-fill', curve(down, true));
 		set('td-chart-wan', curve(down));
 		set('td-chart-wan-up', curve(up));
-		/* 中继未启用：曲线/填充全部压平且隐藏，只留有线 */
-		[ 'td-chart-relay', 'td-chart-relay-up', 'td-chart-relay-fill' ].forEach(id => {
+		/* 中继未启用：曲线隐藏，只留有线 */
+		[ 'td-chart-relay', 'td-chart-relay-up' ].forEach(id => {
 			const el = g(id);
 			if (!el) return;
 			el.style.display = hasRelay ? '' : 'none';
-			if (hasRelay) el.setAttribute('d', id == 'td-chart-relay-fill' ? curve(rdown, true) : curve(id == 'td-chart-relay' ? rdown : rup));
+			if (hasRelay) el.setAttribute('d', curve(id == 'td-chart-relay' ? rdown : rup));
 		});
 	},
 

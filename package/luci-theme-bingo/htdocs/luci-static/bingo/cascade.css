@@ -825,6 +825,11 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 /* 坐标轴文字与描述文字（.td-facts dt）同字体格式：sans 13px、ink-3（20261201） */
 .td-chart .td-ax text{font:400 13px/1 var(--sans);fill:var(--ink-3)}
 .td-chart .td-ax#td-chart-x text{font-size:13px;fill:var(--ink-3)}
+/* 网格线：仅水平、浅灰虚线（20261201 参考智能网关） */
+.td-chart .td-grid line{stroke:var(--line-soft);stroke-width:1;stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
+/* 图例：实心点=下行速度、空心圈=上行速度（参考智能网关 20261201） */
+.td-legend .lg-down{width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.td-legend .lg-up{width:9px;height:9px;border-radius:50%;border:2px solid var(--accent);background:transparent;box-sizing:border-box}
 
 /* 速率卡图例（独立于标题，卡片头部右侧小字）：有线实线 / 中继虚线 */
 .td-legend{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-3);white-space:nowrap}
