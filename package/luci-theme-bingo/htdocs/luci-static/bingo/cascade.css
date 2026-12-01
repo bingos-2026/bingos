@@ -144,7 +144,8 @@ kbd{font:11px var(--sans);padding:1px 6px;border:1px solid var(--line);border-ra
 .td-pills:empty{display:none}
 .td-pills a{padding:8px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none;white-space:nowrap;font-size:14px;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
 .td-pills a:hover{background:var(--hover);color:var(--ink);text-decoration:none}
-.td-pills a.on{background:var(--ink);color:var(--canvas)}
+/* 选中标签：主题色背景 + 深色文字（20261201，原 var(--ink) 黑底改主题风格） */
+.td-pills a.on{background:var(--accent);color:var(--on-accent);font-weight:600}
 .td-pills :is(.back,.fold){display:inline-flex;align-items:center;gap:4px;color:var(--ink-3)}
 .td-pills :is(.back,.fold) svg{width:15px;height:15px;transform:rotate(180deg)}
 .td-pills .fold svg{transform:rotate(90deg)}
@@ -827,9 +828,9 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-chart .td-ax#td-chart-x text{font-size:13px;fill:var(--ink-3)}
 /* 网格线：仅水平、浅灰虚线（20261201 参考智能网关） */
 .td-chart .td-grid line{stroke:var(--line-soft);stroke-width:1;stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
-/* 图例：实心点=下行速度、空心圈=上行速度（参考智能网关 20261201） */
+/* 图例：实心点=下行速度（accent 紫）、空心圈=上行速度（second 橙，与曲线同色）（20261201） */
 .td-legend .lg-down{width:9px;height:9px;border-radius:50%;background:var(--accent)}
-.td-legend .lg-up{width:9px;height:9px;border-radius:50%;border:2px solid var(--accent);background:transparent;box-sizing:border-box}
+.td-legend .lg-up{width:9px;height:9px;border-radius:50%;border:2px solid var(--second);background:transparent;box-sizing:border-box}
 
 /* 速率卡图例（独立于标题，卡片头部右侧小字）：有线实线 / 中继虚线 */
 .td-legend{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-3);white-space:nowrap}
@@ -932,8 +933,8 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-switch{width:44px;height:26px;border-radius:99px;background:var(--line);position:relative;transition:background var(--base) var(--ease);flex:none;border:0;cursor:pointer;padding:0}
 .td-switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform var(--base) var(--ease)}
 .td-switch.on{background:var(--accent)}
-.td-switch.on::after{transform:translateX(18px);background:var(--on-accent)}
-[data-palette=graphite] .td-switch.on::after{background:var(--surface)}
+/* 旋钮统一白色（20261201：原 on-accent 深色在紫底上像黑色斑块，统一浅色风格） */
+.td-switch.on::after{transform:translateX(18px);background:var(--surface)}
 .td-switch[disabled]{cursor:not-allowed}
 .td-switch:focus-visible{outline:0;box-shadow:0 0 0 4px var(--tint)}
 .td-palettes{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:6px 0 22px}
