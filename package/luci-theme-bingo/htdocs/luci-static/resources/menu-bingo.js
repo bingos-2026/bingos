@@ -54,6 +54,7 @@ return baseclass.extend({
 
 		this.renderNav(groups, current);
 		this.renderPills(groups, current);
+		this.bindGlobalSave();
 
 		if (current)
 			this.renderTabs(current.node, current.path, current.path.split('/').length);
@@ -87,34 +88,131 @@ return baseclass.extend({
 			});
 	},
 
+	/* 实时监控：接口名翻译成普通用户能懂的话 + 防溢出 */
+	beautifyRealtime() {
+		if (!/\/status\/realtime/.test(location.pathname)) return;
+		const MAP = { 'br-lan': '局域网', 'wan': '外网口', 'eth0': '总流量', 'eth1': '扩展口',
+			'lan1': 'LAN1', 'lan2': 'LAN2', 'lan3': 'LAN3', 'lan4': 'LAN4',
+			'phy0-ap0': '无线 2.4G', 'phy1-ap0': '无线 5G', 'phy2-ap0': '无线 6G', 'pppoe-wan': '拨号外网',
+			'wwan': '无线中继' };
+		/* 接口标签固定顺序 */
+		const ORDER = ['总流量', '外网口', '局域网', 'LAN1', 'LAN2', 'LAN3', 'LAN4', '无线 2.4G', '无线 5G', '无线 6G'];
+		document.querySelectorAll('#view a').forEach(a => {
+			const t = a.textContent.trim().replace(/\s+Openwrt-\S+$/, '');
+			if (MAP[t] && a.dataset.rt !== '1') {
+				a.dataset.orig = t;
+				a.textContent = a.textContent.replace(t, MAP[t]).replace(/\s*Openwrt-\S+$/, '');
+				a.dataset.rt = '1';
+			}
+		});
+		/* 按固定顺序重排接口标签（翻译完成后执行，未匹配项保持在末尾原顺序） */
+		const menu = [...document.querySelectorAll('#view .cbi-tabmenu')].find(m => [...m.querySelectorAll('a')].some(a => a.dataset.orig === 'eth0'));
+		if (menu) {
+			const idx = li => {
+				const a = li.querySelector('a');
+				if (!a) return 999;
+				const i = ORDER.indexOf(a.textContent.trim());
+				return i >= 0 ? i : 999;
+			};
+			[...menu.children].sort((p, q) => idx(p) - idx(q)).forEach(li => menu.appendChild(li));
+		}
+		/* 图表文字坐标取整：消除小数像素导致的发虚（图表每 3s 重绘，靠 MutationObserver 反复修正） */
+		document.querySelectorAll('#view svg:not([viewBox]) text').forEach(tx => {
+			const x = parseFloat(tx.getAttribute('x')), y = parseFloat(tx.getAttribute('y'));
+			if (isNaN(x) || isNaN(y)) return;
+			if (x % 1 !== 0) tx.setAttribute('x', Math.round(x));
+			if (y % 1 !== 0) tx.setAttribute('y', Math.round(y));
+		});
+		/* 无线页空态提示：所有曲线均为 0（无客户端连接）时，在图表下方显示说明 */
+		document.querySelectorAll('#view svg:not([viewBox])').forEach(s => {
+			const r = s.getBoundingClientRect();
+			if (!r.width || !r.height) return;
+			const polys = [...s.querySelectorAll('polyline')];
+			const flat = polys.length > 0 && polys.every(p => {
+				const ys = (p.getAttribute('points') || '').split(' ').filter(Boolean).map(pt => parseFloat(pt.split(',')[1]));
+				return ys.length > 0 && Math.max.apply(null, ys) === Math.min.apply(null, ys);
+			});
+			const par = s.parentElement;
+			let hint = par.querySelector('.rt-empty');
+			if (flat && !hint) {
+				hint = document.createElement('div');
+				hint.className = 'rt-empty';
+				hint.textContent = '暂无数据：当前没有无线客户端连接，信号/速率均为 0';
+				par.insertBefore(hint, s.nextSibling);
+			} else if (!flat && hint) {
+				hint.remove();
+			}
+		});
+	},
+
+	/* 全局按钮统一 v2：原生页动作条整卡移除，原地保留一个 bingo 风格「保存并应用」主按钮，
+	   点击转发原生 apply；弹窗行编辑不受影响。cbi 内容异步渲染，用 MutationObserver 兜底 */
+	bindGlobalSave() {
+		const inject = () => {
+			this.beautifyRealtime();
+			this.responsiveTables();
+			/* 定时与启动页（开关实时生效）与安全组页（页面自带保存按钮）不放全局保存按钮：直接移除原生动作条 */
+			if (/\/bingo\/(sched|sec[a-z]*)(\/|$|\?)/.test(location.pathname)) {
+				document.querySelectorAll('.cbi-page-actions').forEach(bar => { bar.remove(); });
+				return;
+			}
+			/* 向导/Wi-Fi 自定义页（.td-wizard/.td-wifi）已自带保存按钮（20261201）：移除原生动作条与已注入的全局按钮 */
+			if (document.querySelector('.td-wizard, .td-wifi')) {
+				document.querySelectorAll('.cbi-page-actions').forEach(bar => { bar.remove(); });
+				document.querySelectorAll('.bingo-global-save').forEach(b => { b.remove(); });
+				return;
+			}
+			/* makePage 自定义页（.td-adv 骨架）已自带保存按钮：移除原生动作条，不再重复注入 */
+			if (document.querySelector('.td-adv .bingo-global-save')) {
+				document.querySelectorAll('.cbi-page-actions').forEach(bar => { bar.remove(); });
+				return;
+			}
+			/* 去重：同屏只保留一个保存按钮 */
+			[...document.querySelectorAll('.bingo-global-save')].slice(1).forEach(b => { b.remove(); });
+			document.querySelectorAll('.cbi-page-actions').forEach(bar => {
+				if (bar.querySelector('.bingo-global-save')) return;
+				const apply = bar.querySelector('.cbi-button-apply');
+				if (!apply) return;
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.className = 'btn primary large bingo-global-save';
+				b.textContent = '保存并应用';
+				b.addEventListener('click', () => apply.click());
+				bar.parentNode.insertBefore(b, bar);
+				bar.remove();
+			});
+		};
+		if (!this._gsObs) {
+			this._gsObs = new MutationObserver(() => {
+				clearTimeout(this._gsT);
+				this._gsT = setTimeout(inject, 100);
+			});
+			this._gsObs.observe(document.body, { childList: true, subtree: true });
+		}
+		inject();
+	},
+
 	renderPills(groups, current) {
 		const box = document.getElementById('td-pills');
 		if (!box || !current) return;
-
 		const g = groups.find(x => x.id == current.group);
 		let items = [];
 
-		if (g.id == 'apps') {
-			if (current.path == 'admin/apps') return;
-			const all = g.list.find(p => p.path == 'admin/apps');
-			if (all)
-				box.innerHTML = `<a class="back" href="${L.url(all.path)}">${icon('chev')}${esc(all.title)}</a>`;
-			box.innerHTML += `<a class="on" href="${L.url(current.path)}">${esc(current.title)}</a>`;
-			return;
-		}
-
+		/* 应用组与其它组一致：宫格页（应用）固定第一子页，其后是软件包与已装应用（grouped 已排序） */
 		items = g.list;
 		if (items.length < 2) return;
 
 		/* everyday pages first; the rest wait behind "More" unless one of them is open */
 		const pill = (p, cls) => `<a href="${L.url(p.path)}" ${p === current ? 'class="on" aria-current="page"' : `class="${cls || ''}"`}>${esc(p.title)}</a>`;
 		const rest = items.filter(p => g.pages.indexOf(p.path) < 0);
-		const fold = rest.length > 1 && rest.indexOf(current) < 0;
+		const LSKEY = 'bingo.pills.expanded.' + g.id;
+		const fold = rest.length > 1 && rest.indexOf(current) < 0 && !localStorage.getItem(LSKEY);
 		box.innerHTML = (fold ? items.filter(p => rest.indexOf(p) < 0) : items).map(p => pill(p)).join('')
 			+ (fold ? `<a href="#" role="button" class="fold">${esc(T('更多', 'More'))}${icon('chev')}</a>` : '');
 		if (fold)
 			box.lastChild.addEventListener('click', ev => {
 				ev.preventDefault();
+				try { localStorage.setItem(LSKEY, '1'); } catch (e) {}
 				ev.currentTarget.outerHTML = rest.map(p => pill(p, 'td-in')).join('');
 				edge();
 			});
@@ -128,6 +226,24 @@ return baseclass.extend({
 		box.addEventListener('scroll', edge, { passive: true });
 		window.addEventListener('resize', edge);
 		edge();
+	},
+
+	/* 手机端：纯展示表格（无输入/操作控件）加 data-label，供 CSS 转卡片；
+	   编辑表格（含 input/select/button）保持原布局不受影响 */
+	responsiveTables() {
+		document.querySelectorAll('table').forEach(t => {
+			if (t.dataset.resp === '1') return;
+			if (t.querySelector('tbody input, tbody select, tbody button, tbody .cbi-dropdown, tbody .cbi-input')) return;
+			const ths = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
+			if (!ths.length) return;
+			t.querySelectorAll('tbody tr').forEach(tr => {
+				[...tr.children].forEach((td, i) => {
+					if (ths[i] && !td.dataset.label) td.dataset.label = ths[i];
+				});
+			});
+			t.classList.add('td-resp');
+			t.dataset.resp = '1';
+		});
 	},
 
 	renderTabs(node, url, level) {
