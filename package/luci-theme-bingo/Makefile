@@ -7,8 +7,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-bingo
-PKG_VERSION:=1.0.19
-PKG_RELEASE:=40
+PKG_VERSION:=1.0.20
+PKG_RELEASE:=60
 
 LUCI_TITLE:=Bingo — an elegant, lightweight LuCI theme
 LUCI_DESCRIPTION:=A calm, card based LuCI theme with five palettes, light/dark mode, \
@@ -16,8 +16,9 @@ LUCI_DESCRIPTION:=A calm, card based LuCI theme with five palettes, light/dark m
 LUCI_DEPENDS:=+luci-base
 LUCI_PKGARCH:=all
 
-# Ship CSS and JS as written. The buildroot's minifiers predate what the theme uses: csstidy
-# drops @container (the home page then falls into one column), jsmin misreads some regex literals.
+# JS 原样发布（buildroot 的 jsmin 会误读部分正则字面量）。
+# CSS 由 scripts/minify-css.py 安全压缩（见文件末尾 override CssTidy）——
+# buildroot 的 csstidy 会毁 @container / color-mix() / :has()，故禁用之。
 LUCI_MINIFY_CSS:=0
 LUCI_MINIFY_JS:=0
 
@@ -42,4 +43,14 @@ endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
 
-# call BuildPackage - OpenWrt buildroot signature
+# 覆盖 luci.mk 的 CssTidy 宏：改用 scripts/minify-css.py 安全压缩（csstidy 会毁现代语法）。
+# 关键：luci.mk 第 355 行在 include 时就会 $(eval $(call BuildPackage,...)) 一次，彼时 CssTidy
+# 仍是 "does not support"（LUCI_MINIFY_CSS:=0 走 else 分支）。故 override 后必须再 eval 一次
+# BuildPackage，让 Package/install 里的 $(call CssTidy,...) 捕获本宏新值（后 eval 覆盖前 eval）。
+define CssTidy
+	find $(1) -type f -name '*.css' | while read src; do \
+		python3 $(CURDIR)/scripts/minify-css.py "$$$$src"; \
+	done
+endef
+
+$(eval $(call BuildPackage,$(PKG_NAME)))

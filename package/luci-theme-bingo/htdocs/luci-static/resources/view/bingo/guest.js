@@ -32,11 +32,15 @@ return view.extend({
 	},
 
 	render(data) {
-		const en = E('select', { id: 'guest-en', 'class': 'net-i' }, [
-			E('option', { value: 'off' }, [T('关闭', 'Off')]),
-			E('option', { value: 'on' }, [T('开启', 'On')])
-		]);
-		en.value = data.on ? 'on' : 'off';
+		/* 开关：td-switch 点一下开/关（与中继/物联网页一致） */
+		const en = (() => {
+			const btn = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'aria-checked': data.on ? 'true' : 'false' });
+			const paint = () => btn.setAttribute('aria-checked', btn.classList.contains('on') ? 'true' : 'false');
+			btn.addEventListener('click', () => { btn.classList.toggle('on'); paint(); sync(); });
+			if (data.on) btn.classList.add('on');
+			paint();
+			return { btn: btn, get: () => btn.classList.contains('on') };
+		})();
 		const fld = (id, label, value) =>
 			E('div', { 'class': 'net-f' }, [
 				E('label', { 'for': id }, [label]),
@@ -47,23 +51,21 @@ return view.extend({
 			E('option', { value: '1' }, [T('隐藏', 'Hidden')])
 		]);
 		hid.value = data.hidden ? '1' : '0';
-		const st = E('div', { 'class': 'net-f' }, [
-			E('label', {}, [T('连接状态', 'Status')]),
-			E('span', { 'class': 'td-v6-val', id: 'guest-status' }, ['—'])
-		]);
 
-		const settingSec = E('section', { 'class': 'td-card td-sect' }, [
-			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('访客参数', 'Guest settings')])]),
+		const gkey = E('input', { id: 'guest-key', 'class': 'net-i', type: 'password', value: data.key });
+		td.pwdEye(gkey);
+		/* 合并为单卡：开关一行 + 参数（开启时显示） */
+		const paramBox = E('div', {}, [
 			fld('guest-ssid', T('访客 Wi-Fi 名称', 'Guest SSID'), data.ssid),
 			E('div', { 'class': 'net-f' }, [
 				E('label', { 'for': 'guest-key' }, [T('访客 Wi-Fi 密码（8–63 位）', 'Guest key')]),
-				E('input', { id: 'guest-key', 'class': 'net-i', type: 'password', value: data.key })
+				gkey
 			]),
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'guest-hidden' }, [T('SSID 广播', 'Broadcast')]), hid])
 		]);
-		const sync = () => { settingSec.style.display = (en.value == 'on') ? '' : 'none'; };
+		const sync = () => { paramBox.style.display = en.get() ? '' : 'none'; };
 		this._ctx = { en: en };
-		en.addEventListener('change', sync); sync();
+		sync();
 
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' }, [T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
@@ -74,29 +76,16 @@ return view.extend({
 				E('small', {}, [T('为访客提供独立 Wi-Fi：可上外网，与您的内网（含共享文件/摄像头）完全隔离。', 'Guests can access the Internet only; your LAN is isolated.')])
 			]),
 			E('section', { 'class': 'td-card td-sect' }, [
-				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('访客网络功能', 'Guest network support')])]),
-				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'guest-en' }, [T('访客网络开关', 'Guest switch')]), en]),
-				st
-			]),
-			settingSec, applyBtn,
-			E('div', { id: 'guest-result' })
+				E('div', { 'class': 'net-f' }, [E('label', {}, [T('访客网络开关', 'Guest switch')]), en.btn]),
+				paramBox
+				]),
+				applyBtn,
+				E('div', { id: 'guest-result' })
 		]);
 	},
 
-	_report(on) {
-		return new Promise(res => setTimeout(res, 8000)).then(() =>
-			L.resolveDefault(callWlStatus(), {}).then(s => {
-				const el = document.getElementById('guest-status');
-				if (!el) return;
-				let up = false;
-				for (const r in s) for (const i of (s[r].interfaces || []))
-					if (i.section == SEC2 || i.section == SEC5) up = up || (!!i.ifname && s[r].up !== false);
-				el.textContent = up ? T('已开启，等待访客连接。', 'On — waiting for guests.') : T('未生效，请重试或检查无线驱动。', 'Not up — retry.');
-			}));
-	},
-
 	apply() {
-		const on = this._ctx.en.value == 'on';
+		const on = this._ctx.en.get();
 		const ssid = document.getElementById('guest-ssid').value.trim();
 		const key = document.getElementById('guest-key').value;
 		const hidden = document.getElementById('guest-hidden').value;

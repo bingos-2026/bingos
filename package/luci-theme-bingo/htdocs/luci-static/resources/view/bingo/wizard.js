@@ -114,6 +114,7 @@ return view.extend({
 	const wispSsid = E('select', { id: 'wz-wisp-ssid', 'class': 'wz-i' }, [E('option', { value: '' }, [T('（点"扫描"查找上级 Wi‑Fi）', '(press "Scan" to find upstream Wi‑Fi)')])]);
 	const wispSsidManual = E('input', { id: 'wz-wisp-ssid-manual', 'class': 'wz-i', type: 'text', placeholder: T('或手动输入 SSID', 'or enter SSID manually') });
 	const wispKey = E('input', { id: 'wz-wisp-key', 'class': 'wz-i', type: 'password', placeholder: T('留空 = 开放网络', 'empty = open network') });
+	td.pwdEye(wispKey);
 
 	/* 本次扫描结果表：ssid → 是否开放网（apply 前校验 + 开放网清密码都要用） */
 	const wispSeen = {};

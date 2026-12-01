@@ -3,7 +3,7 @@
 # already registered: then the user's own theme choice stays. (Packages up to 1.0.7 unregister
 # the theme when upgraded, so upgrading from those still lands on Bingo, as before.)
 
-[ -f /etc/config/bingo ] || printf "\nconfig theme 'main'\n\toption palette 'mist'\n\toption mode 'light'\n" > /etc/config/bingo
+[ -f /etc/config/bingo ] || printf "\nconfig theme 'main'\n\toption palette 'indigo'\n\toption mode 'light'\n" > /etc/config/bingo
 
 uci -q delete bingo.main.plugin_openclash && uci commit bingo   # replaced by the apps card in 1.0.12
 
