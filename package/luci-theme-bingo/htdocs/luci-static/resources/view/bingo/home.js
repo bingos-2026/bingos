@@ -168,14 +168,23 @@ return view.extend({
 						<path id="td-chart-relay-up" fill="none" style="stroke:var(--second)" stroke-width="1.4" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
 					</svg>`);
 
-		/* 路由器状态卡移入顶部行（与网络连接并排）：利用率/信息统一为"标签+值"行式排版（20261201） */
+		/* 路由器状态卡移入顶部行（与网络连接并排）：三个环形图 + 特性标签，存储空间并入本卡（分隔小标题之后） */
 		const sysCard = card('sys', 'k-sys', `
 					<div class="td-card-h"><h3>${esc(T('路由器状态', 'Router status'))}</h3></div>
+					<div class="td-rings">
+						${this.ring('cpu', T('处理器', 'CPU'))}
+						${this.ring('mem', T('内存', 'Memory'))}
+						${this.ring('temp', T('温度', 'Temperature'), 'warm')}
+					</div>
+					<div class="td-tags" id="td-tags"></div>
+					<!-- 信息区：MAC/版本/在线人数等，两列紧凑排版（样式见 .td-sysfacts） -->
 					<dl class="td-facts td-sysfacts">
-						<div><dt>${esc(T('处理器', 'CPU'))}</dt><dd id="td-sys-cpu">—</dd></div>
-						<div><dt>${esc(T('内存', 'Memory'))}</dt><dd id="td-sys-mem">—</dd></div>
-						<div><dt>${esc(T('型号', 'Model'))}</dt><dd id="td-sys-model">—</dd></div>
+						<div><dt>${esc(T('MAC 地址', 'MAC address'))}</dt><dd id="td-sys-mac">—</dd></div>
 						<div><dt>${esc(T('软件版本', 'Software version'))}</dt><dd id="td-sys-ver">—</dd></div>
+						<div><dt>${esc(T('系统空间', 'Storage'))}</dt><dd id="td-sys-disk">—</dd></div>
+						<div><dt>${esc(T('在线用户', 'Online users'))}</dt><dd id="td-sys-n">—</dd></div>
+						<div><dt>${esc(T('有线用户', 'Wired users'))}</dt><dd id="td-sys-wired">—</dd></div>
+						<div><dt>Wi‑Fi ${esc(T('用户', 'users'))}</dt><dd id="td-sys-wifi">—</dd></div>
 					</dl>`);
 
 		/* Cards below the top row, in reading order. Each goes into whichever column is shorter so far
@@ -237,6 +246,7 @@ return view.extend({
 		this.paintSys();
 		this.refreshSta();
 		this.paintWifi(this.s.wifi);
+		this.paintDisk();
 		this.refreshPorts();
 		this.ticks = 0;
 		this.sample(dev, info);
@@ -455,12 +465,24 @@ return view.extend({
 		});
 	},
 
-	/* 路由器状态卡静态项：型号 / 软件版本 / 内核版本（20261201 精简：去掉 MAC/空间/用户） */
+	/* 路由器状态卡静态项：MAC 地址（有线 WAN 物理口）与固件版本 */
 	paintSys() {
 		const b = this.s.board || {}, rel = b.release || {};
-		this.set('td-sys-model', b.model || '—');
 		this.set('td-sys-ver', rel.description || [ rel.distribution, rel.version ].filter(Boolean).join(' ') || '—');
-		this.set('td-sys-kern', b.kernel || '—');
+		const w = this.s.wan || {};
+		/* WAN 口 MAC：ubus network.device status 直接取（fs.read 不允许读 /sys） */
+		const port = String(w.port || w.device || 'wan').split('.')[0];
+		const callDev = L.resolveDefault(rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] })({ name: port && port != 'lo' ? port : 'wan' }), {});
+		callDev.then(d => this.set('td-sys-mac', d && d.macaddr ? d.macaddr.toUpperCase() : '—'));
+	},
+
+	paintDisk() {
+		/* 系统空间并入信息区（td-sys-disk）：只显示「剩余 X / 共 Y」一行，无进度条/独立区块 */
+		const info = this.s.info || {};
+		const d = info.root;
+		if (!d || !d.total) { this.set('td-sys-disk', '—'); return; }
+		const free = td.bytes((d.avail != null ? d.avail : d.free) * 1024), total = td.bytes(d.total * 1024);
+		this.set('td-sys-disk', T(`剩余 ${free} / 共 ${total}`, `${free} free of ${total}`));
 	},
 
 	/* 路由器→设备链路延迟：各 ping 一台在线的有线 / WiFi 客户端（每 30s 随 pingGateway 节流）。
@@ -506,6 +528,11 @@ return view.extend({
 			this.paintLanLabel();
 			/* 路由器→设备的延迟：分别 ping 一台在线有线客户端与一台在线 WiFi 客户端 */
 			this.pingClients(online);
+
+			/* 路由器状态卡：在线/有线/WiFi 用户数（有线+WiFi=总在线） */
+			this.set('td-sys-n', online.length);
+			this.set('td-sys-wired', wd);
+			this.set('td-sys-wifi', wf);
 
 			const box = this.$('td-devs');
 			if (!box) return;
@@ -696,15 +723,31 @@ return view.extend({
 	},
 
 	paintRings() {
-		/* 利用率改为"标签+值"文本行（20261201）：处理器/内存写入 td-sys-cpu / td-sys-mem */
+		const setRing = (key, pct, text, label, cls) => {
+			const c = this.$('td-ring-' + key);
+			if (!c) return;
+			c.style.strokeDashoffset = RING * (1 - Math.max(0, Math.min(100, pct || 0)) / 100);
+			if (cls != null) c.setAttribute('class', 'fg ' + cls);
+			this.set('td-ring-' + key + '-v', text);
+			if (label) this.set('td-ring-' + key + '-l', label);
+		};
+
 		const info = this.s.info || {}, m = info.memory || {};
-		if (this.s.cpuPct != null) this.set('td-sys-cpu', Math.round(this.s.cpuPct) + '% ' + T('利用率', 'utilization'));
-		else if (info.load) this.set('td-sys-cpu', (info.load[0] / 65536).toFixed(2) + ' load');
+		if (this.s.cpuPct != null) setRing('cpu', this.s.cpuPct, Math.round(this.s.cpuPct) + '%');
+		else if (info.load) setRing('cpu', Math.min(100, info.load[0] / 65536 * 50), (info.load[0] / 65536).toFixed(2));
 
 		if (m.total) {
 			const used = (m.total - (m.available || (m.free + (m.buffered || 0) + (m.cached || 0)))) / m.total * 100;
-			this.set('td-sys-mem', Math.round(used) + '% ' + T('利用率', 'utilization'));
+			setRing('mem', used, Math.round(used) + '%');
 		}
+
+		if (this.s.temp != null) {
+			const t = this.s.temp;
+			setRing('temp', t, Math.round(t) + '°C',
+				T('温度', 'Temp') + ' · ' + (t < 70 ? T('正常', 'normal') : t < 85 ? T('偏高', 'warm') : T('过热', 'hot')),
+				t < 85 ? 'warm' : 'hot');
+		}
+		else setRing('temp', 0, '—');
 	},
 
 	tick() {

@@ -831,12 +831,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 
 /* 路由器状态卡信息区：固定两列紧凑排版 */
 .td-sysfacts{grid-template-columns:minmax(0,1fr);gap:8px 18px;margin-top:14px;padding-top:14px}  /* 用户要求单列显示 */
-/* 标签与值同行（20261201）；k-sys 纵向填满与网络连接等高，行距均匀分布 */
-.td-sysfacts>div{display:flex;align-items:baseline;gap:10px}
-.td-sysfacts dt{flex:0 0 auto}
-.td-sysfacts dd{font-size:14px;margin:0;min-width:0;overflow-wrap:anywhere}
-.td-card.k-sys{display:flex;flex-direction:column}
-.td-card.k-sys .td-sysfacts{flex:1 1 auto;align-content:space-evenly;margin-bottom:0}
+.td-sysfacts dd{font-size:14px}
 
 /* device rows */
 .td-dev{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line-soft);min-width:0}
