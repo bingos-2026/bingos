@@ -156,8 +156,8 @@ return view.extend({
 						<g class="td-ax" id="td-chart-y"></g>
 						<g class="td-ax" id="td-chart-x"></g>
 						<path id="td-chart-wan" fill="none" style="stroke:var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-						<path id="td-chart-wan-up" fill="none" style="stroke:var(--accent)" stroke-width="1.5" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
-						<path id="td-chart-relay" fill="none" style="stroke:var(--second)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+						<path id="td-chart-wan-up" fill="none" style="stroke:var(--second)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+						<path id="td-chart-relay" fill="none" style="stroke:var(--accent)" stroke-width="1.5" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
 						<path id="td-chart-relay-up" fill="none" style="stroke:var(--second)" stroke-width="1.5" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
 					</svg>`);
 
@@ -622,11 +622,15 @@ return view.extend({
 		const down = this.s.down, up = this.s.up, rdown = this.s.rdown, rup = this.s.rup;
 		const hasRelay = this.s.relay && this.s.relay.exists;
 		const W = 600, H = 160, L = 46, R = 6, T_Pad = 10, B = 16;   // 留出刻度文字的边距（T_Pad=顶边距，勿用 T，避免遮蔽翻译函数）；绘图区加高让曲线占比更大
+		/* 纵轴上限：跟随当前速率 + 衰减平滑（20261201）——取最近 12 个采样（约 24 秒）峰值；
+		 * 并保留上一次上限每 tick ×0.9 缓降，突发流量过后纵轴平滑降档不跳变；
+		 * 步长细梯度 1/1.2/1.5/2/2.5/3/4/5/6/8/10，上限 = 步长 ×6。 */
 		const all = hasRelay ? down.concat(up, rdown, rup) : down.concat(up);
-		/* 纵轴上限：随当前峰值自适应（20261201）——先按 rawMax/6 选刻度步长（细梯度 1/1.2/1.5/2/2.5/3/4/5/6/8/10），
-		 * 上限 = 步长 ×6。相比旧"1/2/5×10^k 取整"跨度最多收紧一半，曲线始终占图高 ~85% 以上不被压扁。 */
-		const rawMax = Math.max(1, ...all) * 1.15;
-		const unitMax = td.rate(rawMax / 6, this.s.inBytes);
+		const recent = all.slice(-12);
+		const rawMax = Math.max(1, ...recent) * 1.15;
+		/* 衰减平滑：上限只能瞬间升、缓慢降，避免突发后纵轴在 K 与 M 之间来回跳 */
+		this.s.ymax = Math.max(rawMax, (this.s.ymax || 0) * 0.9);
+		const unitMax = td.rate(this.s.ymax / 6, this.s.inBytes);
 		const pow = Math.pow(10, Math.max(0, String(Math.floor(+unitMax[0] || 1)).length - 1));
 		const lead = +unitMax[0] / pow;
 		const LAD = [ 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 ];
@@ -635,7 +639,8 @@ return view.extend({
 			: unitMax[1] == 'Mbps' || unitMax[1] == 'MB/s' ? 1e6 : 1e9);
 		const max = step * 6;
 		const X = i => L + i * (W - L - R) / (N - 1);
-		const Y = v => H - B - (Math.max(0, v) / max) * (H - T_Pad - B);
+		/* Y 值钳制在绘图区内：窗口里早于当前量程的旧突发贴顶显示，绝不越出上边界 */
+		const Y = v => H - B - (Math.min(Math.max(0, v), max) / max) * (H - T_Pad - B);
 		const curve = (a, close) => {
 			const p = a.map((v, i) => [ X(i), Y(v) ]);
 			let s = `M${p[0]}`;
