@@ -146,15 +146,10 @@ return view.extend({
 			: factRow(wanLabel, 'td-wanip') + factRow(T('网关延迟', 'Gateway latency'), 'td-ping')
 				+ factRow('DNS', 'td-dns') + factRow(T('已连接', 'Connected for'), 'td-wanup');
 
-		/* 卡片头部统计行：累计流量（有线 wan + 中继 wwan 字节总量，与 sample() 同数据源）+ 当前实时速率 */
-		const clsRow = `<div class="td-cls" id="td-cls">
-				<span><i class="lg-wan"></i>${esc(T('上行累计', 'Up total'))} <b id="td-sum-up">—</b> · ${esc(T('下行累计', 'Down total'))} <b id="td-sum-down">—</b></span>
-				<span>${esc(T('上行', 'Up'))} <b id="td-cur-up">—</b> · ${esc(T('下行', 'Down'))} <b id="td-cur-down">—</b></span>
-			</div>`;
+		/* 图例：随当前上行类型显示 有线/无线（20261201，去掉累计流量行） */
 		const rateCard = card('rate', 'k-rate', `
-					<div class="td-card-h"><h3>${esc(T('实时速率', 'Live traffic'))}</h3><span class="td-legend"><span><i class="lg-wan"></i>${esc(T('有线', 'Wired'))}</span><span id="td-lg-relay"${relay.exists ? '' : ' style="display:none"'}><i class="lg-relay"></i>${esc(T('中继', 'Relay'))}</span></span><span class="td-muted">${esc(T('最近 5 分钟', 'Last 5 minutes'))}</span></div>
+					<div class="td-card-h"><h3>${esc(T('实时速率', 'Live traffic'))}</h3><span class="td-legend"><span id="td-lg-main"><i class="lg-wan"></i><span id="td-lg-main-t">${esc(T('有线', 'Wired'))}</span></span></span><span class="td-muted">${esc(T('最近 5 分钟', 'Last 5 minutes'))}</span></div>
 					<div class="td-rates">${rates}</div>
-					${clsRow}
 					<svg class="td-chart" id="td-chart" viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">
 						<defs><linearGradient id="td-gd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent);stop-opacity:.26"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:0"/></linearGradient><linearGradient id="td-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--second);stop-opacity:.18"/><stop offset="1" style="stop-color:var(--second);stop-opacity:0"/></linearGradient></defs>
 						<g class="td-grid" id="td-chart-grid"></g>
@@ -603,22 +598,22 @@ return view.extend({
 		if (dr) this.s.lastR = { t: now, rx: dr.rx, tx: dr.tx };
 		else { this.s.rdown.push(0); this.s.rdown.shift(); this.s.rup.push(0); this.s.rup.shift(); }
 
-		const lg = document.getElementById('td-lg-relay');
-		if (lg) lg.style.display = r.exists ? '' : 'none';
+		this.paintRateLegend();
 
 		this.drawChart();
 
 		if (d) {
 			this.set('td-boot', this.s.mode == 'side' ? td.bytes(d.rx) : `↓ ${td.bytes(d.rx)}  ↑ ${td.bytes(d.tx)}`);
-			/* 头部统计行：累计流量 = 当前上行口（有线 wan + 中继 wwan）接口字节总量之和，与采样同数据源。
-			 * 有线侧沿用 sample() 的口径（device 与 port 计数取大者，规避卸载分流漏计）；rx=下行、tx=上行。 */
-			const sumRx = (d ? d.rx : 0) + (dr ? dr.rx : 0);
-			const sumTx = (d ? d.tx : 0) + (dr ? dr.tx : 0);
-			this.set('td-sum-up', td.bytes(sumTx));
-			this.set('td-sum-down', td.bytes(sumRx));
 		}
 
 		this.paintRings();
+	},
+
+	/* 实时速率卡图例：随当前上行类型切换 有线/无线（20261201） */
+	paintRateLegend() {
+		const r = this.s.relay || {};
+		const wifi = this.s.mode == 'sta' || (r.exists && r.up);
+		this.set('td-lg-main-t', wifi ? T('无线', 'Wireless') : T('有线', 'Wired'));
 	},
 
 	/* ---------- 实时速率图表：纵轴刻度（自适应 1/2/5 取整）+ 横轴时间刻度 + 有线/中继双曲线 ---------- */
@@ -698,17 +693,20 @@ return view.extend({
 		yItems.push([ L - 4, H - B + 3, '0' ]);
 		if (gy) setText(gy, yItems);
 
-		/* 横轴：窗口首点/中点/尾点对应的真实时刻 HH:MM:SS（时刻来自采样时记录的 Date.now()） */
+		/* 横轴：5 分钟窗口按 1 分钟一格共 6 个刻度，标签 HH:MM（20261201） */
 		const gx = g('td-chart-x');
-		const hms = t => {
+		const hm = t => {
 			const d = new Date(t);
-			return [ d.getHours(), d.getMinutes(), d.getSeconds() ].map(x => String(x).padStart(2, '0')).join(':');
+			return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 		};
-		if (gx) setText(gx, [
-			[ L, H - 4, hms(this.s.ts[0]), 'start' ],
-			[ (L + W - R) / 2, H - 4, hms(this.s.ts[Math.floor((N - 1) / 2)]), 'middle' ],
-			[ W - R, H - 4, hms(this.s.ts[N - 1]), 'end' ]
-		]);
+		if (gx) {
+			const items = [];
+			for (let k = 0; k <= 5; k++) {
+				const idx = Math.round(k * (N - 1) / 5);
+				items.push([ X(idx), H - 4, hm(this.s.ts[idx]), k == 0 ? 'start' : k == 5 ? 'end' : 'middle' ]);
+			}
+			setText(gx, items);
+		}
 
 		const set = (id, d) => { const el = g(id); if (el) el.setAttribute('d', d); };
 		set('td-chart-fill', curve(down, true));

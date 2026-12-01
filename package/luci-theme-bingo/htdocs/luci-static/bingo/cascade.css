@@ -822,8 +822,9 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-chart{display:block;margin:0 -24px -22px;padding-top:18px;width:calc(100% + 48px);flex:1 0 176px}
 
 /* 图表刻度文字：与整体 UI 一致（正文字体族、10px、弱化色，横轴同字号稍淡） */
-.td-chart .td-ax text{font:400 10px/1 var(--sans);fill:var(--ink-3)}
-.td-chart .td-ax#td-chart-x text{font-size:10px;fill:var(--ink-3);opacity:.85}
+/* 坐标轴文字与描述文字（.td-facts dt）同字体格式：sans 13px、ink-3（20261201） */
+.td-chart .td-ax text{font:400 13px/1 var(--sans);fill:var(--ink-3)}
+.td-chart .td-ax#td-chart-x text{font-size:13px;fill:var(--ink-3)}
 
 /* 速率卡图例（独立于标题，卡片头部右侧小字）：有线实线 / 中继虚线 */
 .td-legend{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-3);white-space:nowrap}
