@@ -175,7 +175,7 @@ return view.extend({
 					<!-- 信息区：型号/版本/本地时间，标签加粗与值同行（20261201） -->
 					<dl class="td-facts td-sysfacts">
 						<div><dt>${esc(T('设备型号', 'Model'))}</dt><dd id="td-sys-model">—</dd></div>
-						<div><dt>${esc(T('软件版本', 'Software version'))}</dt><dd id="td-sys-ver">—</dd></div>
+						<div><dt>${esc(T('固件版本', 'Firmware version'))}</dt><dd id="td-sys-ver">—</dd></div>
 						<div><dt>${esc(T('本地时间', 'Local time'))}</dt><dd id="td-sys-time">—</dd></div>
 					</dl>`);
 
