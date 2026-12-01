@@ -533,10 +533,13 @@ function tempSensor() {
 		zones.filter(d => /thermal_zone\d+$/.test(d)).map(d => readFile(d + '/type').then(n => ({ name: n, path: d + '/temp' }))),
 		hwmons.map(d => readFile(d + '/name').then(n => ({ name: n, path: d + '/temp1_input' })))
 	))).then(found => {
-		/* Known CPU sensors first, then any thermal zone; never radio/PHY/disk sensors. */
-		const cands = found.filter(c => c.name).map(c => ({ path: c.path, r: rank(c.name.trim()) }))
-			.filter(c => c.r < TEMP_PREF.length || /thermal_zone/.test(c.path))
-			.sort((a, b) => a.r - b.r || (a.path < b.path ? -1 : 1));
+	/* Known CPU sensors first, then any thermal zone; never radio/PHY/disk sensors.
+	 * Fallback (20261201): 无 SoC 温度传感器的平台（如 MT7621）回退取 hwmon 芯片最高温（WiFi radio），保证温度环始终可见。 */
+	let cands = found.filter(c => c.name).map(c => ({ path: c.path, r: rank(c.name.trim()) }))
+		.filter(c => c.r < TEMP_PREF.length || /thermal_zone/.test(c.path))
+		.sort((a, b) => a.r - b.r || (a.path < b.path ? -1 : 1));
+	if (!cands.length)
+		cands = found.filter(c => c.path && /temp1_input$/.test(c.path)).sort((a, b) => a.path < b.path ? -1 : 1);
 
 		const next = i => i >= cands.length ? null
 			: readFile(cands[i].path).then(v => +v > 0 ? cands[i].path : next(i + 1));

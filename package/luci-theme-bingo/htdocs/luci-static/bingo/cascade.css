@@ -833,7 +833,10 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 
 /* 路由器状态卡信息区：固定两列紧凑排版 */
 .td-sysfacts{grid-template-columns:minmax(0,1fr);gap:8px 18px;margin-top:14px;padding-top:14px}  /* 用户要求单列显示 */
-.td-sysfacts dd{font-size:13.5px}
+/* 标签加粗、与值同行（20261201） */
+.td-sysfacts>div{display:flex;align-items:baseline;gap:10px}
+.td-sysfacts dt{flex:0 0 auto;font-weight:700}
+.td-sysfacts dd{font-size:13.5px;margin:0;min-width:0;overflow-wrap:anywhere}
 
 /* device rows */
 .td-dev{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line-soft);min-width:0}

@@ -177,14 +177,11 @@ return view.extend({
 						${this.ring('temp', T('温度', 'Temperature'), 'warm')}
 					</div>
 					<div class="td-tags" id="td-tags"></div>
-					<!-- 信息区：MAC/版本/在线人数等，两列紧凑排版（样式见 .td-sysfacts） -->
+					<!-- 信息区：型号/版本/本地时间，标签加粗与值同行（20261201） -->
 					<dl class="td-facts td-sysfacts">
-						<div><dt>${esc(T('MAC 地址', 'MAC address'))}</dt><dd id="td-sys-mac">—</dd></div>
+						<div><dt>${esc(T('设备型号', 'Model'))}</dt><dd id="td-sys-model">—</dd></div>
 						<div><dt>${esc(T('软件版本', 'Software version'))}</dt><dd id="td-sys-ver">—</dd></div>
-						<div><dt>${esc(T('系统空间', 'Storage'))}</dt><dd id="td-sys-disk">—</dd></div>
-						<div><dt>${esc(T('在线用户', 'Online users'))}</dt><dd id="td-sys-n">—</dd></div>
-						<div><dt>${esc(T('有线用户', 'Wired users'))}</dt><dd id="td-sys-wired">—</dd></div>
-						<div><dt>Wi‑Fi ${esc(T('用户', 'users'))}</dt><dd id="td-sys-wifi">—</dd></div>
+						<div><dt>${esc(T('本地时间', 'Local time'))}</dt><dd id="td-sys-time">—</dd></div>
 					</dl>`);
 
 		/* Cards below the top row, in reading order. Each goes into whichever column is shorter so far
@@ -246,7 +243,6 @@ return view.extend({
 		this.paintSys();
 		this.refreshSta();
 		this.paintWifi(this.s.wifi);
-		this.paintDisk();
 		this.refreshPorts();
 		this.ticks = 0;
 		this.sample(dev, info);
@@ -465,15 +461,19 @@ return view.extend({
 		});
 	},
 
-	/* 路由器状态卡静态项：MAC 地址（有线 WAN 物理口）与固件版本 */
+	/* 路由器状态卡静态项：设备型号 / 软件版本 / 本地时间（20261201） */
 	paintSys() {
 		const b = this.s.board || {}, rel = b.release || {};
+		this.set('td-sys-model', b.model || '—');
 		this.set('td-sys-ver', rel.description || [ rel.distribution, rel.version ].filter(Boolean).join(' ') || '—');
-		const w = this.s.wan || {};
-		/* WAN 口 MAC：ubus network.device status 直接取（fs.read 不允许读 /sys） */
-		const port = String(w.port || w.device || 'wan').split('.')[0];
-		const callDev = L.resolveDefault(rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] })({ name: port && port != 'lo' ? port : 'wan' }), {});
-		callDev.then(d => this.set('td-sys-mac', d && d.macaddr ? d.macaddr.toUpperCase() : '—'));
+		this.paintTime();
+	},
+
+	/* 本地时间：随 2s tick 刷新 */
+	paintTime() {
+		const d = new Date();
+		const p2 = n => String(n).padStart(2, '0');
+		this.set('td-sys-time', `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`);
 	},
 
 	paintDisk() {
@@ -751,6 +751,7 @@ return view.extend({
 	},
 
 	tick() {
+		this.paintTime();
 		return Promise.all([ td.readFile('/proc/net/dev'), td.readFile('/proc/stat'), td.temperature() ]).then(([ dev, stat, temp ]) => {
 			const c = td.cpuStat(stat);
 			if (c && this.s.cpu && c.total > this.s.cpu.total)
