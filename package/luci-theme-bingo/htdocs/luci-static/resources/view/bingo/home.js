@@ -652,10 +652,12 @@ return view.extend({
 		const Y = v => H - B - (Math.min(Math.max(0, v), max) / max) * (H - T_Pad - B);
 		const curve = (a, close) => {
 			const p = a.map((v, i) => [ X(i), Y(v) ]);
+			/* 贝塞尔控制点同样钳制在绘图区内：贴底/贴顶的采样经平滑后不再过冲出界（20261202） */
+			const cy = y => Math.min(Math.max(y, T_Pad), H - B);
 			let s = `M${p[0]}`;
 			for (let i = 0; i < p.length - 1; i++) {
 				const p0 = p[i - 1] || p[i], p1 = p[i], p2 = p[i + 1], p3 = p[i + 2] || p2;
-				s += `C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2}`;
+				s += `C${p1[0] + (p2[0] - p0[0]) / 6},${cy(p1[1] + (p2[1] - p0[1]) / 6)} ${p2[0] - (p3[0] - p1[0]) / 6},${cy(p2[1] - (p3[1] - p1[1]) / 6)} ${p2}`;
 			}
 			return close ? s + `L${X(N - 1)},${H - B}L${L},${H - B}Z` : s;
 		};

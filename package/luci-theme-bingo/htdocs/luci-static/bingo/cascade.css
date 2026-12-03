@@ -94,7 +94,8 @@ h6{font-size:12px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.06
 .td-app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh}
 .td-side{position:sticky;top:0;height:100vh;padding:22px 16px;display:flex;flex-direction:column;gap:18px;min-width:0;z-index:20}
 .td-brand{display:flex;align-items:center;gap:12px;padding:6px 8px;color:var(--ink)!important;text-decoration:none!important;min-width:0}
-.td-brand-logo{flex:0 0 42px;width:42px;height:42px;border-radius:10px;display:block}
+.td-brand-logo{flex:0 0 auto;width:auto;height:44px;max-width:200px;display:block}
+.td-brand-icon{display:none;flex:0 0 auto;width:38px;height:38px}
 .td-brand b{display:block;font:600 20px/1.35 var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .td-brand .td-os{color:#5457E8}
 [data-theme=dark] .td-brand .td-os{color:#8C8EF2}
@@ -155,7 +156,10 @@ kbd{font:11px var(--sans);padding:1px 6px;border:1px solid var(--line);border-ra
 @media (max-width:1100px){
   .td-app{grid-template-columns:76px minmax(0,1fr)}
   .td-side{padding:22px 12px;align-items:center}
-  .td-brand,.td-search span,.td-search kbd,.td-nav .lbl,.td-nav a em{display:none}
+  .td-brand{display:flex!important;justify-content:center}
+  .td-brand-logo{display:none!important}
+  .td-brand-icon{display:block}
+  .td-search span,.td-search kbd,.td-nav .lbl,.td-nav a em{display:none}
   .td-search{width:44px;height:44px;justify-content:center;padding:0}
   .td-nav a{padding:12px;justify-content:center}
   .td-side-foot{flex-direction:column}
@@ -995,7 +999,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-login .arcs{position:absolute;right:-120px;bottom:-120px;width:620px;height:620px;color:var(--accent);opacity:.22;pointer-events:none}
 .td-lbox{position:relative;z-index:1;width:min(380px,100%);text-align:center;animation:td-rise var(--slow) var(--ease);background:color-mix(in srgb,var(--surface) 86%,transparent);backdrop-filter:blur(14px) saturate(1.15);-webkit-backdrop-filter:blur(14px) saturate(1.15);border:1px solid var(--line-soft);border-radius:24px;padding:38px 30px 30px;box-shadow:0 24px 60px rgba(27,28,40,.12),0 4px 14px rgba(27,28,40,.06)}
 @media (max-width:480px){.td-lbox{padding:28px 20px 24px;border-radius:20px}}
-.td-logo{width:56px;height:56px;margin:0 auto 18px;display:block;border-radius:15px;box-shadow:0 10px 24px rgba(27,28,40,.16)}
+.td-logo{width:auto;height:52px;max-width:240px;margin:0 auto 18px;display:block}
 .td-lbox h1{font-size:40px;margin:0 0 8px}
 .td-lbox .td-sub{margin:0 0 36px}
 .td-field{display:flex;align-items:center;gap:10px;width:100%;height:50px;padding:0 16px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--surface) 68%,transparent);box-shadow:inset 0 1px 2px rgba(27,28,40,.05);transition:border-color var(--fast) var(--ease),box-shadow var(--fast) var(--ease),background var(--fast) var(--ease);margin-bottom:10px;color:var(--ink-3);text-align:left;cursor:text}

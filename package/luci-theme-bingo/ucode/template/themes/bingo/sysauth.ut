@@ -9,6 +9,8 @@
 	const zh = !!match(dispatcher.lang ?? '', /^zh/);
 	const T = (z, e) => zh ? z : e;
 	const sprite = `${media}/icons.svg`;
+	/* 与 header.ut 的 ver 同步 bump（资源缓存版本） */
+	const ver = '20261202r';
 	const user = duser ?? 'root';
 	const custom = fuser && fuser != user;
 	const board = ubus.call('system', 'board') ?? {};
@@ -19,7 +21,7 @@
 	<svg class="arcs" viewBox="0 0 600 600" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="600" cy="600" r="160"/><circle cx="600" cy="600" r="250"/><circle cx="600" cy="600" r="340"/><circle cx="600" cy="600" r="430"/><circle cx="600" cy="600" r="520"/></svg>
 
 	<form class="td-lbox" method="post" id="td-login">
-		<img class="td-logo" src="{{ media }}/logo.svg?v={{ ver }}" alt="{{ brand }}" aria-hidden="true">
+		<img class="td-logo" src="{{ media }}/icon.svg?v={{ ver }}" alt="{{ brand }}" aria-hidden="true">
 		<h1 class="td-serif">{{ T('欢迎回来', 'Welcome back') }}</h1>
 		<p class="td-sub">{{ striptags(board.hostname ?? 'OpenWrt') }}</p>
 

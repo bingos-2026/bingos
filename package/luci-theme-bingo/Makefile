@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-bingo
 PKG_VERSION:=1.0.20
-PKG_RELEASE:=61
+PKG_RELEASE:=62
 
 LUCI_TITLE:=Bingo — an elegant, lightweight LuCI theme
 LUCI_DESCRIPTION:=A calm, card based LuCI theme with five palettes, light/dark mode, \

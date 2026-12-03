@@ -13,7 +13,7 @@
 	const mode = (conf.mode in [ 'light', 'dark', 'auto' ]) ? conf.mode : 'auto';
 	const zh = !!match(dispatcher.lang ?? '', /^zh/);
 	const T = (z, e) => zh ? z : e;
-	const ver = '20261202j'; /* 跟随 PKG_RELEASE 递增，确保升级后浏览器强制拉取新 CSS/图标 */
+	const ver = '20261202r'; /* 跟随 PKG_RELEASE 递增，确保升级后浏览器强制拉取新 CSS/图标 */
 	const hostname = striptags(boardinfo.hostname ?? 'OpenWrt');
 	/* 品牌文案：与主机名解耦，读 bingo.main.brand；uci 为空时回退 Immortalwrt。此区域后续可换 LOGO 图片 */
 	const brand = striptags(conf.brand || 'BingOS');
@@ -34,7 +34,7 @@
 			(function(r){if(r.getAttribute('data-mode')!=='auto')return;var d=window.matchMedia('(prefers-color-scheme: dark)').matches;r.setAttribute('data-theme',d?'dark':'light');r.setAttribute('data-darkmode',d)})(document.documentElement);
 		</script>
 		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ ver }}">
-		<link rel="icon" href="{{ media }}/logo.svg?v={{ ver }}" type="image/svg+xml">
+		<link rel="icon" href="{{ media }}/icon.svg?v={{ ver }}" type="image/svg+xml">
 		<link rel="apple-touch-icon" href="{{ media }}/logo.svg?v={{ ver }}">
 		{% if (node?.css): %}
 		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
@@ -55,9 +55,9 @@
 		<div class="td-app">
 			<aside class="td-side">
 				<a class="td-brand" href="{{ dispatcher.build_url('admin') }}">
-					{# 品牌位：42px 波形 LOGO + bingo.main.brand（与主机名解耦）#}
+					{# 品牌位：宽栏横版组合标，收窄栏自动换方形 B 图标 #}
 					<img class="td-brand-logo" src="{{ media }}/logo.svg?v={{ ver }}" alt="{{ brand }}" aria-hidden="true">
-					<b>{{ brand }}</b>
+					<img class="td-brand-icon" src="{{ media }}/icon.svg?v={{ ver }}" alt="{{ brand }}" aria-hidden="true">
 				</a>
 				<button class="td-search" type="button" id="td-search" title="{{ T('搜索', 'Search') }}">
 					<svg class="i" aria-hidden="true"><use href="{{ sprite }}#search"></use></svg>
