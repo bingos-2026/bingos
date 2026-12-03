@@ -1006,6 +1006,11 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-field:focus-within{border-color:var(--accent);background:color-mix(in srgb,var(--surface) 82%,transparent);box-shadow:inset 0 1px 2px rgba(27,28,40,.05),0 0 0 4px var(--tint)}
 .td-field input{flex:1;border:0!important;background:none!important;box-shadow:none!important;outline:0;height:100%!important;padding:0!important;font-size:15px;min-width:0;width:auto;color:var(--ink)}
 .td-field .eye{background:none;border:0;color:var(--ink-3);cursor:pointer;display:grid;place-items:center;padding:4px;border-radius:8px}
+/* 全局密码框眼睛：input 连同眼睛包进相对定位容器，眼睛位于输入框内部右端 */
+.td-eye-wrap{position:relative;display:inline-flex;align-items:center;flex:0 0 auto}
+button.td-eye-auto{background:none;border:0;color:var(--ink-3);cursor:pointer;display:grid;place-items:center;padding:4px;width:26px;height:26px;border-radius:8px;transition:color var(--fast) var(--ease)}
+button.td-eye-auto:hover{color:var(--ink)}
+button.td-eye-auto svg{width:18px;height:18px;display:block}
 .td-field .eye:hover{color:var(--ink)}
 .td-lbox .btn{width:100%;height:50px;border-radius:14px;margin-top:4px;font-size:15px;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 72%,var(--second)));box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 28%,transparent);border-color:transparent;transition:filter var(--fast) var(--ease),transform var(--fast) var(--ease),box-shadow var(--fast) var(--ease)}
 .td-lbox .btn:hover{filter:brightness(1.06);transform:translateY(-1px);box-shadow:0 12px 26px color-mix(in srgb,var(--accent) 34%,transparent)}

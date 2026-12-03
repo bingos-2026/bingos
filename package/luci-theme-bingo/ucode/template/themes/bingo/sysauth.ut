@@ -10,7 +10,7 @@
 	const T = (z, e) => zh ? z : e;
 	const sprite = `${media}/icons.svg`;
 	/* 与 header.ut 的 ver 同步 bump（资源缓存版本） */
-	const ver = '20261202r';
+	const ver = '20261203h';
 	const user = duser ?? 'root';
 	const custom = fuser && fuser != user;
 	const board = ubus.call('system', 'board') ?? {};
@@ -57,6 +57,10 @@
 
 		eye.addEventListener('click', function() {
 			pw.type = (pw.type == 'password') ? 'text' : 'password';
+			/* 明文可见=睁眼(#eye)；密码隐藏=闭眼(#eye-off) */
+			var use = eye.querySelector('use');
+			if (use) use.setAttribute('href', use.getAttribute('href').replace(/#eye(-off)?$/, pw.type == 'text' ? '#eye' : '#eye-off'));
+			eye.title = pw.type == 'text' ? '隐藏密码' : '显示密码';
 			pw.focus();
 		});
 
