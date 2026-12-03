@@ -97,16 +97,18 @@ return view.extend({
 
 		/* 恢复备份：上传 → tar 校验 → 确认 → sysupgrade --restore-backup → 重启 */
 		const restoreBtn = root.querySelector('#bk-restore');
-		const bkInput = root.querySelector('#bk-file');
-		restoreBtn.addEventListener('click', () => bkInput.click());
-		bkInput.addEventListener('change', ev => {
-			ui.uploadFile('/tmp/backup.tar.gz', ev.target)
-				.then(L.bind(function(btn, res) {
-					btn.textContent = tr('校验归档…', 'Checking archive…');
-					return X('/bin/tar', [ '-tzf', '/tmp/backup.tar.gz' ]).then(r => [ res, r ]);
-				}, restoreBtn))
-				.then(L.bind(function(btn, [ up, res ]) {
-					btn.textContent = tr('上传归档…', 'Upload archive…');
+		let bkBusy = false;
+		restoreBtn.addEventListener('click', () => {
+			if (bkBusy) return;
+			bkBusy = true;
+			restoreBtn.disabled = true;
+			restoreBtn.textContent = tr('上传归档中…', 'Uploading archive…');
+			ui.uploadFile('/tmp/backup.tar.gz')
+				.then(() => {
+					restoreBtn.textContent = tr('校验归档…', 'Checking archive…');
+					return X('/bin/tar', [ '-tzf', '/tmp/backup.tar.gz' ]);
+				})
+				.then(res => {
 					if (res.code != 0) {
 						ui.addNotification(null, E('p', tr('上传的备份归档无法读取', 'The uploaded backup archive is not readable')));
 						return fs.remove('/tmp/backup.tar.gz');
@@ -116,11 +118,19 @@ return view.extend({
 						E('pre', {}, [ res.stdout ]),
 						E('div', { 'class': 'right' }, [
 							E('button', { 'class': 'btn', 'click': ui.createHandlerFn(this, () => fs.remove('/tmp/backup.tar.gz').finally(ui.hideModal)) }, [ tr('取消', 'Cancel') ]), ' ',
-							E('button', { 'class': 'btn cbi-button-action important', 'click': ui.createHandlerFn(this, 'restoreConfirm', btn) }, [ tr('继续', 'Continue') ])
+							E('button', { 'class': 'btn cbi-button-action important', 'click': ui.createHandlerFn(this, 'restoreConfirm', restoreBtn) }, [ tr('继续', 'Continue') ])
 						])
 					]);
-				}, restoreBtn))
-				.catch(e => { restoreBtn.textContent = tr('上传归档…', 'Upload archive…'); ui.addNotification(null, E('p', String(e.message || e))); });
+				})
+				.catch(e => {
+					if (e && !/cancel/i.test(String(e.message || e)))
+						ui.addNotification(null, E('p', String(e.message || e)));
+				})
+				.finally(() => {
+					bkBusy = false;
+					restoreBtn.disabled = false;
+					restoreBtn.textContent = tr('上传归档…', 'Upload archive…');
+				});
 		});
 
 		this.restoreConfirm = function(btn) {
@@ -149,19 +159,32 @@ return view.extend({
 		const fwBtn = root.querySelector('#fw-flash');
 		const fwInput = root.querySelector('#fw-file');
 		if (fwBtn && fwInput) {
-			fwBtn.addEventListener('click', () => fwInput.click());
-			fwInput.addEventListener('change', ev => {
-				ui.uploadFile('/tmp/firmware.bin', ev.target)
-					.then(L.bind(function(btn) {
-						btn.textContent = tr('校验固件…', 'Checking image…');
+			let fwBusy = false;
+			fwBtn.addEventListener('click', () => {
+				if (fwBusy) return;
+				fwBusy = true;
+				fwBtn.disabled = true;
+				fwBtn.textContent = tr('上传固件中…', 'Uploading image…');
+				/* LuCI 24.10 uploadFile 自带选文件弹窗与进度条 */
+				ui.uploadFile('/tmp/firmware.bin')
+					.then(() => {
+						fwBtn.textContent = tr('校验固件…', 'Checking image…');
 						return X('/sbin/sysupgrade', [ '--test', '/tmp/firmware.bin' ]).then(test =>
 							callValidateImage('/tmp/firmware.bin').then(v => [ test, v ]));
-					}, fwBtn))
-					.then(L.bind(function(btn, [ test, val ]) {
-						btn.textContent = tr('选择固件并升级', 'Flash image…');
-						this.flashModal(btn, test, val);
-					}, fwBtn))
-					.catch(e => { fwBtn.textContent = tr('选择固件并升级', 'Flash image…'); ui.addNotification(null, E('p', String(e.message || e))); });
+					})
+					.then(([ test, val ]) => {
+						fwBtn.textContent = tr('选择固件并升级', 'Flash image…');
+						this.flashModal(fwBtn, test, val);
+					})
+					.catch(e => {
+						if (e && !/cancel/i.test(String(e.message || e)))
+							ui.addNotification(null, E('p', String(e.message || e)));
+					})
+					.finally(() => {
+						fwBusy = false;
+						fwBtn.disabled = false;
+						fwBtn.textContent = tr('选择固件并升级', 'Flash image…');
+					});
 			});
 
 			this.flashModal = function(btn, test, val) {
