@@ -1273,6 +1273,19 @@ body:has(.td-spec) .cbi-page-actions{display:none!important}
 #view .td-tag{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--tint);color:var(--ink);font-size:12px;font-weight:600}
 #view .td-dev .meta .btn{padding:4px 10px;font-size:12px;border-radius:999px}
 
+/* ============================== 全站表格统一样式（#8, 20261203） ============================== */
+/* 标题加粗+底色与内容隔开、条目间横线分隔、标题与内容居中；≤760px 折叠卡片布局不受影响 */
+@media (min-width:761px){
+	#view table th,#view table.table th,#view .cbi-section table th{
+		font-weight:600!important;text-align:center!important;
+		background:var(--tint)!important;color:var(--ink)!important;
+	}
+	#view table th:first-child{border-radius:10px 0 0 10px}
+	#view table th:last-child{border-radius:0 10px 10px 0}
+	#view table td,#view table.table td,#view .cbi-section table td{text-align:center!important}
+	#view table tr+tr td{border-top:1px solid var(--line-soft)!important}
+}
+
 /* ============================== 卡片间隔统一（#7, 20261130） ============================== */
 /* 全站卡片纵向间隔与卡片栅格间距统一走 --gap-card：桌面 16px / ≤760px 手机 12px。
    覆盖 6 类卡片容器与 2 类卡片栅格；!important 压过各页面专属的历史间距（18/16/22px 等）。 */

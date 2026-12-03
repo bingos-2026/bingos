@@ -40,19 +40,21 @@ return view.extend({
 				<h3 class="td-sect-t">${esc(T('静态 IP', 'Static IP'))}</h3>
 				<table class="table">
 					<thead><tr>
-						<th>${esc(T('用户名', 'Name'))}</th><th>${esc(T('IP地址', 'IP'))}</th><th>${esc(T('MAC地址', 'MAC'))}</th><th></th>
+						<th>${esc(T('主机名', 'Hostname'))}</th><th>${esc(T('IP地址', 'IP'))}</th><th>${esc(T('MAC地址', 'MAC'))}</th><th>${esc(T('操作', 'Actions'))}</th>
 					</tr></thead>
 					<tbody id="si-body"></tbody>
 				</table>
 				<p class="td-empty-row" id="si-empty" hidden>${esc(T('暂无静态 IP 条目', 'No static entries yet'))}</p>
 			</section>
 			<section class="td-card td-tablecard">
-				<h3 class="td-sect-t">${esc(T('添加', 'Add'))}</h3>
+				<h3 class="td-sect-t" id="si-cardtitle">${esc(T('添加', 'Add'))}</h3>
 				<div class="si-add">
-					<input id="si-name" type="text" placeholder="${esc(T('用户名(选填)', 'Name (opt)'))}">
+					<input id="si-name" type="text" placeholder="${esc(T('主机名(选填)', 'Hostname (opt)'))}">
 					<input id="si-mac" type="text" placeholder="MAC  00:11:22:33:44:55">
 					<input id="si-ip" type="text" placeholder="IP  192.168.1.100">
 					<button type="button" class="btn cbi-button-add" id="si-addbtn">${esc(T('添加', 'Add'))}</button>
+					<button type="button" class="btn" id="si-cancelbtn" hidden>${esc(T('取消', 'Cancel'))}</button>
+					<button type="button" class="btn cbi-button-add" id="si-donebtn" hidden>${esc(T('完成', 'Done'))}</button>
 				</div>
 			</section>
 		</div>`);
@@ -60,7 +62,8 @@ return view.extend({
 		this.root = root;
 		this.paint(rows);
 		root.addEventListener('click', ev => {
-			if (ev.target.closest('#si-addbtn')) this.add();
+			if (ev.target.closest('#si-addbtn') || ev.target.closest('#si-donebtn')) this.add();
+			if (ev.target.closest('#si-cancelbtn')) this.cancelEdit();
 			const d = ev.target.closest('[data-del]');
 			if (d) this.del(d.dataset.del);
 			const e = ev.target.closest('[data-edit]');
@@ -71,16 +74,21 @@ return view.extend({
 	},
 
 	paint(rows) {
+		this._rows = rows;
 		const body = this.root.querySelector('#si-body');
-		const html = rows.map(r => `<tr>
-			<td><b>${esc(r.name || T('未命名', 'Unnamed'))}</b></td>
-			<td>${esc(r.ip)}</td>
-			<td>${esc(r.mac)}</td>
-			<td>
-				<button type="button" class="btn" data-edit="${r.idx}" data-name="${esc(r.name || '')}" data-mac="${esc(r.mac)}" data-ip="${esc(r.ip)}">${esc(T('修改', 'Edit'))}</button>
-				<button type="button" class="btn cbi-button-remove" data-del="${r.idx}">${esc(T('删除', 'Delete'))}</button>
-			</td>
-		</tr>`).join('');
+		const html = rows.map(r => {
+			const editing = this.editIdx && this.editIdx == r.idx;
+			const ops = editing
+				? `<span style="opacity:.45">${esc(T('修改中…', 'Editing…'))}</span>`
+				: `<button type="button" class="btn" data-edit="${r.idx}" data-name="${esc(r.name || '')}" data-mac="${esc(r.mac)}" data-ip="${esc(r.ip)}">${esc(T('修改', 'Edit'))}</button>
+					<button type="button" class="btn cbi-button-remove" data-del="${r.idx}">${esc(T('删除', 'Delete'))}</button>`;
+			return `<tr${editing ? ' style="opacity:.45;pointer-events:none"' : ''}>
+				<td><b>${esc(r.name || T('未命名', 'Unnamed'))}</b></td>
+				<td>${esc(r.ip)}</td>
+				<td>${esc(r.mac)}</td>
+				<td>${ops}</td>
+			</tr>`;
+		}).join('');
 		if (body._html !== html) body.innerHTML = body._html = html;
 		this.root.querySelector('#si-empty').hidden = rows.length > 0;
 		const ab = this.root.querySelector('#si-addbtn');
@@ -88,13 +96,35 @@ return view.extend({
 	},
 
 	edit(btn) {
-		/* 回填到添加卡片，保存时按 MAC 更新（addstatic 对同 MAC 只改 IP/名称） */
+		/* 回填到卡片并进入修改模式：标题「修改」，按钮变「取消/完成」，该条目置灰不可操作 */
 		const $ = id => this.root.querySelector('#' + id);
 		$('si-name').value = btn.dataset.name;
 		$('si-mac').value = btn.dataset.mac;
 		$('si-ip').value = btn.dataset.ip;
 		$('si-name').focus();
-		td.toast(T('已回填，改好后点「添加」保存（按 MAC 更新）', 'Loaded; click Add to update (keyed by MAC)'));
+		this.editIdx = btn.dataset.edit;
+		this.paint(this._rows || []);
+		this.setMode(true);
+		td.toast(T('已回填，改好后点「完成」保存（按 MAC 更新）', 'Loaded; click Done to update (keyed by MAC)'));
+	},
+
+	/* 编辑模式切换：true=修改（取消/完成），false=添加 */
+	setMode(editing) {
+		const $ = id => this.root.querySelector('#' + id);
+		$('si-cardtitle').textContent = T(editing ? '修改' : '添加', editing ? 'Edit' : 'Add');
+		$('si-addbtn').hidden = !!editing;
+		$('si-cancelbtn').hidden = !editing;
+		$('si-donebtn').hidden = !editing;
+	},
+
+	cancelEdit() {
+		const $ = id => this.root.querySelector('#' + id);
+		$('si-name').value = '';
+		$('si-mac').value = '';
+		$('si-ip').value = '';
+		this.editIdx = null;
+		this.paint(this._rows || []);
+		this.setMode(false);
 	},
 
 	add() {
@@ -102,12 +132,14 @@ return view.extend({
 		const name = $('si-name').value.trim(), mac = $('si-mac').value.trim(), ip = $('si-ip').value.trim();
 		if (!mac || !ip) { td.toast(T('MAC 和 IP 都要填', 'MAC and IP are required')); return; }
 		$('si-addbtn').disabled = true;
+		$('si-donebtn').disabled = true;
 		this.call([ 'addstatic', mac, ip, name ]).then(out => {
 			if (out.indexOf('ok') == 0) {
 				td.toast(out.indexOf('updated') >= 0 ? T('该设备已有绑定，IP 已更新', 'Existing entry updated') : T('已添加', 'Added'));
+				this.cancelEdit();
 				this.load().then(rows => this.paint(rows));
 			} else { td.toast(T('添加失败：', 'Failed: ') + out); $('si-addbtn').disabled = false; }
-		});
+		}).finally(() => { $('si-donebtn').disabled = false; });
 	},
 
 	del(idx) {

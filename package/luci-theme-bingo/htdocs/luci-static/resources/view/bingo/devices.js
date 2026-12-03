@@ -32,7 +32,59 @@ return view.extend({
 			location.replace(L.url('admin/status/overview'));
 			return new Promise(() => {});
 		}
-		return Promise.all([ td.clients(), this.callStatic([ 'static' ]) ]);
+		return Promise.all([ td.clients(), this.callStatic([ 'static' ]), this.callStatic([ 'blacklist' ]), this.callStatic([ 'rates' ]) ]).then(([ l, s, b, r ]) => {
+			this.blacks = this.parseBlacks(b);
+			this.rtRates = this.calcRates(this.parseRates(r));
+			return l;
+		});
+	},
+
+	parseBlacks(out) {
+		const set = {};
+		String(out || '').trim().split(/\s+/).forEach(m => { if (/^[0-9A-Fa-f:]{17}$/.test(m)) set[m.toUpperCase()] = true; });
+		return set;
+	},
+
+	/* 解析 rates 输出：mac → {rx, tx}（累计字节，AP 视角） */
+	parseRates(out) {
+		const map = {};
+		String(out || '').trim().split('\n').forEach(line => {
+			const p = line.trim().split(/\s+/);
+			if (p.length == 3 && /^[0-9A-F:]{17}$/.test(p[0])) map[p[0]] = { rx: parseInt(p[1]), tx: parseInt(p[2]) };
+		});
+		return map;
+	},
+
+	/* 实时速率：本次与上次累计字节的差值 / 间隔；-1 表示无该终端或刚重置 */
+	calcRates(cur) {
+		const now = Date.now();
+		const map = {};
+		if (this._prevBytes && this._prevT && now - this._prevT > 1000) {
+			const dt = (now - this._prevT) / 1000;
+			for (const mac in cur) {
+				const p = this._prevBytes[mac];
+				const c = cur[mac];
+				if (p && p.rx >= 0 && c.rx >= 0 && c.rx >= p.rx && p.tx >= 0 && c.tx >= p.tx) {
+					map[mac] = { up: (c.rx - p.rx) * 8 / dt / 1e6, down: (c.tx - p.tx) * 8 / dt / 1e6 };
+				}
+			}
+		}
+		this._prevBytes = cur;
+		this._prevT = now;
+		return map;
+	},
+
+	addBlack(mac, btn) {
+		if (!mac) return;
+		if (confirm(T('将禁止该设备上网，确认加入黑名单？', 'Block this device from internet access?'))) {
+			btn.disabled = true;
+			this.callStatic([ 'addblack', mac ]).then(out => {
+				btn.disabled = false;
+				td.toast(out.indexOf('ok') == 0 ? T('已加入黑名单，该设备无法上网', 'Added to blacklist') : T('操作失败：', 'Failed: ') + out);
+				this.blacks[mac.toUpperCase()] = true;
+				this.paint(this.list);
+			});
+		}
 	},
 
 	callStatic(args) {
@@ -54,10 +106,26 @@ return view.extend({
 		const table = this.mode.mode == 'dhcp'
 			? `<section class="td-card td-tablecard"><table class="table" id="td-dtable">
 				<thead><tr>
-					<th>${esc(T('用户名', 'Name'))}</th><th>IP</th><th>MAC</th><th>${esc(T('租约剩余', 'Lease left'))}</th><th></th>
+					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('租约剩余', 'Lease left'))}</th><th>${esc(T('操作', 'Actions'))}</th>
 				</tr></thead>
 				<tbody id="td-dbody"></tbody>
 			</table><p class="td-empty-row" id="td-tempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p></section>`
+			: this.mode.mode == 'list'
+			? `<section class="td-card td-tablecard"><table class="table" id="td-otable">
+				<thead><tr>
+					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('上行速率', 'Up rate'))}</th><th>${esc(T('下行速率', 'Down rate'))}</th><th>${esc(T('操作', 'Actions'))}</th>
+				</tr></thead>
+				<tbody id="td-obody"></tbody>
+			</table><p class="td-empty-row" id="td-oempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
+			<p class="td-hint" style="margin-top:8px;font-size:12px;color:var(--ink-soft,#888)">${esc(T('注：上下行速率为实时统计（约5秒刷新），需关闭快速转发功能「硬件/软件转发」方可正常统计。', 'Note: Up/Down rates are real-time (refreshed every ~5s). Both hardware and software flow offloading must be disabled for accurate accounting.'))}</p></section>`
+			: this.mode.mode == 'wifi'
+			? `<section class="td-card td-tablecard"><table class="table" id="td-wtable">
+				<thead><tr>
+					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('信号强度', 'Signal'))}</th><th>${esc(T('协商速率', 'Link rate'))}</th><th>${esc(T('上行速率', 'Up rate'))}</th><th>${esc(T('下行速率', 'Down rate'))}</th><th>${esc(T('操作', 'Actions'))}</th>
+				</tr></thead>
+				<tbody id="td-wbody"></tbody>
+			</table><p class="td-empty-row" id="td-wempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
+			<p class="td-hint" style="margin-top:8px;font-size:12px;color:var(--ink-soft,#888)">${esc(T('注：上下行速率为实时统计（约5秒刷新），需关闭快速转发功能「硬件/软件转发」方可正常统计。', 'Note: Up/Down rates are real-time (refreshed every ~5s). Both hardware and software flow offloading must be disabled for accurate accounting.'))}</p></section>`
 			: `<section class="td-card"><div class="td-devlist" id="td-dlist"></div></section>`;
 		const root = td.html(`<div class="td-devices">
 			<div class="td-head"><div>
@@ -72,10 +140,14 @@ return view.extend({
 		root.addEventListener('click', ev => {
 			const b = ev.target.closest('[data-fix]');
 			if (b) this.fixIp(b.dataset.fix, b.dataset.ip, b.dataset.name, b);
+			const k = ev.target.closest('[data-black]');
+			if (k) this.addBlack(k.dataset.black, k);
 		});
 		this.paint(list);
-		poll.add(() => Promise.all([ td.clients(), this.callStatic([ 'static' ]) ]).then(([ l, s ]) => {
+		poll.add(() => Promise.all([ td.clients(), this.callStatic([ 'static' ]), this.callStatic([ 'blacklist' ]), this.callStatic([ 'rates' ]) ]).then(([ l, s, b, r ]) => {
 			this.statics = this.parseStatics(s);
+			this.blacks = this.parseBlacks(b);
+			this.rtRates = this.calcRates(this.parseRates(r));
 			this.paint(l);
 		}), 5);
 		return root;
@@ -106,6 +178,18 @@ return view.extend({
 			const body = $('td-dbody');
 			if (body._html !== html) body.innerHTML = body._html = html;
 			$('td-tempty').hidden = rows.length > 0;
+		} else if (this.mode.mode == 'list') {
+			const rows = list.filter(this.mode.filter || (c => c.online));
+			const html = rows.length ? rows.map(c => this.orow(c)).join('') : '';
+			const body = $('td-obody');
+			if (body._html !== html) body.innerHTML = body._html = html;
+			$('td-oempty').hidden = rows.length > 0;
+		} else if (this.mode.mode == 'wifi') {
+			const rows = list.filter(this.mode.filter || (c => c.online));
+			const html = rows.length ? rows.map(c => this.wrow(c)).join('') : '';
+			const body = $('td-wbody');
+			if (body._html !== html) body.innerHTML = body._html = html;
+			$('td-wempty').hidden = rows.length > 0;
 		} else {
 			const rows = list.filter(this.mode.filter || (c => c.online));
 			const html = rows.length ? rows.map(c => this.row(c)).join('') : `<div class="td-empty-row">${esc(T('这里暂时没有设备', 'No devices here'))}</div>`;
@@ -121,11 +205,55 @@ return view.extend({
 		return '';
 	},
 
+	/* 在线用户行：主机名 / IP / MAC / 实时上·下行速率 / 固定IP + 黑名单 */
+	orow(c) {
+		const macU = (c.mac || '').toUpperCase();
+		const r = this.rtRates && this.rtRates[macU];
+		const fmt = v => (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' Mbps';
+		const tx = r ? fmt(r.down) : '—';
+		const rx = r ? fmt(r.up) : '—';
+		const blk = (c.mac && !this.blacks[macU])
+			? ` <button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>` : '';
+		return `<tr>
+			<td>${esc(c.display)}</td>
+			<td>${esc(c.ip || '—')}</td>
+			<td>${esc(c.mac || '—')}</td>
+			<td>${esc(tx)}</td>
+			<td>${esc(rx)}</td>
+			<td>${this.action(c)}${blk}</td>
+		</tr>`;
+	},
+
+	/* 无线用户行：主机名(频段) / IP / MAC / 信号强度 / 协商速率 / 实时上·下行速率 / 固定IP + 黑名单 */
+	wrow(c) {
+		const macU = (c.mac || '').toUpperCase();
+		const r = this.rtRates && this.rtRates[macU];
+		const fmt = v => (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' Mbps';
+		const [ s ] = td.signal(c.signal);
+		const sig = s + (c.signal ? ` (${c.signal} dBm)` : '');
+		const rx = c.rx_rate ? fmt(c.rx_rate) : '—';
+		const tx = c.tx_rate ? fmt(c.tx_rate) : '—';
+		const up = r ? fmt(r.up) : '—';
+		const down = r ? fmt(r.down) : '—';
+		const blk = (c.mac && !this.blacks[macU])
+			? ` <button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>` : '';
+		return `<tr>
+			<td>${esc(c.display)}<br><span style="font-size:12px;color:var(--ink-3,#999)">Wi‑Fi ${esc(td.bandName(c.band))}</span></td>
+			<td>${esc(c.ip || '—')}</td>
+			<td>${esc(c.mac || '—')}</td>
+			<td>${esc(sig)}</td>
+			<td>${esc(T('↓', ''))}${esc(rx)} / ${esc(T('↑', ''))}${esc(tx)}</td>
+			<td>${esc(up)}</td>
+			<td>${esc(down)}</td>
+			<td>${this.action(c)}${blk}</td>
+		</tr>`;
+	},
+
 	/* DHCP 列表行：用户名 / IP / MAC / 连接时长 / 固定IP */
 	drow(c) {
 		const since = c.expires > 0 ? T('剩余 ', '') + td.duration(c.expires) : '—';
 		return `<tr>
-			<td><b>${esc(c.display)}</b></td>
+			<td>${esc(c.display)}</td>
 			<td>${esc(c.ip || '—')}</td>
 			<td>${esc(c.mac || '—')}</td>
 			<td>${esc(since)}</td>

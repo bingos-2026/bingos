@@ -71,6 +71,16 @@
       "acl": [ "luci-theme-bingo" ]
     }
   },
+  "admin/bingo/blacklist": {
+    "title": "黑名单",
+    "action": {
+      "type": "view",
+      "path": "bingo/blacklist"
+    },
+    "depends": {
+      "acl": [ "luci-theme-bingo" ]
+    }
+  },
   "admin/bingo/pkg": {
     "title": "Apps",
     "order": 39,
