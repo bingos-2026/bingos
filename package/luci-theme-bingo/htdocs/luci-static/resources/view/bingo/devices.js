@@ -113,7 +113,7 @@ return view.extend({
 			: this.mode.mode == 'list'
 			? `<section class="td-card td-tablecard"><table class="table" id="td-otable">
 				<thead><tr>
-					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('上行速率', 'Up rate'))}</th><th>${esc(T('下行速率', 'Down rate'))}</th><th>${esc(T('操作', 'Actions'))}</th>
+					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('上行/下行速率', 'Up/Down rate'))}</th><th>${esc(T('操作', 'Actions'))}</th>
 				</tr></thead>
 				<tbody id="td-obody"></tbody>
 			</table><p class="td-empty-row" id="td-oempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
@@ -121,7 +121,7 @@ return view.extend({
 			: this.mode.mode == 'wifi'
 			? `<section class="td-card td-tablecard"><table class="table" id="td-wtable">
 				<thead><tr>
-					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('信号强度', 'Signal'))}</th><th>${esc(T('协商速率', 'Link rate'))}</th><th>${esc(T('上行速率', 'Up rate'))}</th><th>${esc(T('下行速率', 'Down rate'))}</th><th>${esc(T('操作', 'Actions'))}</th>
+					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('信号强度', 'Signal'))}</th><th>${esc(T('协商速率', 'Link rate'))}</th><th>${esc(T('上行/下行速率', 'Up/Down rate'))}</th><th>${esc(T('操作', 'Actions'))}</th>
 				</tr></thead>
 				<tbody id="td-wbody"></tbody>
 			</table><p class="td-empty-row" id="td-wempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
@@ -166,11 +166,22 @@ return view.extend({
 
 	paint(list) {
 		this.list = list;
-		const on = list.filter(c => c.online);
+		const shown = list.filter(this.mode.filter || (c => c.online));
 		const $ = id => this.root.querySelector('#' + id);
-		$('td-dsum').textContent = on.length
-			? T(`现在有 ${on.length} 台设备在线。`, `${on.length} device${on.length == 1 ? '' : 's'} online right now.`)
-			: T('现在没有设备在线。', 'No devices online right now.');
+		if (this.mode.mode == 'wifi')
+			$('td-dsum').textContent = shown.length
+				? T(`现在有 ${shown.length} 台无线设备在线。`, `${shown.length} Wi‑Fi client${shown.length == 1 ? '' : 's'} online right now.`)
+				: T('现在没有无线设备在线。', 'No Wi‑Fi clients online right now.');
+		else if (this.mode.mode == 'dhcp')
+			$('td-dsum').textContent = T(`共 ${shown.length} 条租约记录。`, `${shown.length} lease record${shown.length == 1 ? '' : 's'}.`);
+		else if (this.mode.mode == 'list' && this.mode.title == T('有线用户', 'Wired clients'))
+			$('td-dsum').textContent = shown.length
+				? T(`现在有 ${shown.length} 台有线设备在线。`, `${shown.length} wired device${shown.length == 1 ? '' : 's'} online right now.`)
+				: T('现在没有有线设备在线。', 'No wired devices online right now.');
+		else
+			$('td-dsum').textContent = shown.length
+				? T(`现在有 ${shown.length} 台设备在线。`, `${shown.length} device${shown.length == 1 ? '' : 's'} online right now.`)
+				: T('现在没有设备在线。', 'No devices online right now.');
 
 		if (this.mode.mode == 'dhcp') {
 			const rows = list;
@@ -205,26 +216,24 @@ return view.extend({
 		return '';
 	},
 
-	/* 在线用户行：主机名 / IP / MAC / 实时上·下行速率 / 固定IP + 黑名单 */
+	/* 在线用户行：主机名 / IP / MAC / 实时下行/上行速率(与协商速率同格式) / 固定IP + 黑名单 */
 	orow(c) {
 		const macU = (c.mac || '').toUpperCase();
 		const r = this.rtRates && this.rtRates[macU];
 		const fmt = v => (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' Mbps';
-		const tx = r ? fmt(r.down) : '—';
-		const rx = r ? fmt(r.up) : '—';
+		const rate = r ? `↓${fmt(r.down)} / ↑${fmt(r.up)}` : '—';
 		const blk = (c.mac && !this.blacks[macU])
 			? ` <button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>` : '';
 		return `<tr>
 			<td>${esc(c.display)}</td>
 			<td>${esc(c.ip || '—')}</td>
 			<td>${esc(c.mac || '—')}</td>
-			<td>${esc(tx)}</td>
-			<td>${esc(rx)}</td>
+			<td>${esc(rate)}</td>
 			<td>${this.action(c)}${blk}</td>
 		</tr>`;
 	},
 
-	/* 无线用户行：主机名(频段) / IP / MAC / 信号强度 / 协商速率 / 实时上·下行速率 / 固定IP + 黑名单 */
+	/* 无线用户行：主机名(频段) / IP / MAC / 信号强度 / 协商速率 / 实时下行/上行速率 / 固定IP + 黑名单 */
 	wrow(c) {
 		const macU = (c.mac || '').toUpperCase();
 		const r = this.rtRates && this.rtRates[macU];
@@ -233,8 +242,7 @@ return view.extend({
 		const sig = s + (c.signal ? ` (${c.signal} dBm)` : '');
 		const rx = c.rx_rate ? fmt(c.rx_rate) : '—';
 		const tx = c.tx_rate ? fmt(c.tx_rate) : '—';
-		const up = r ? fmt(r.up) : '—';
-		const down = r ? fmt(r.down) : '—';
+		const rate = r ? `↓${fmt(r.down)} / ↑${fmt(r.up)}` : '—';
 		const blk = (c.mac && !this.blacks[macU])
 			? ` <button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>` : '';
 		return `<tr>
@@ -242,9 +250,8 @@ return view.extend({
 			<td>${esc(c.ip || '—')}</td>
 			<td>${esc(c.mac || '—')}</td>
 			<td>${esc(sig)}</td>
-			<td>${esc(T('↓', ''))}${esc(rx)} / ${esc(T('↑', ''))}${esc(tx)}</td>
-			<td>${esc(up)}</td>
-			<td>${esc(down)}</td>
+			<td>${esc(T('↓', ''))}${esc(tx)} / ${esc(T('↑', ''))}${esc(rx)}</td>
+			<td>${esc(rate)}</td>
 			<td>${this.action(c)}${blk}</td>
 		</tr>`;
 	},

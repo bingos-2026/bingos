@@ -613,8 +613,8 @@ function clients(wifi, uplink) {
 			c.band = ap.band;
 			c.ssid = ap.ssid;
 			c.signal = s.signal;
-			c.tx_rate = ((s.tx || {}).rate || 0) / 1000;   /* 上行协商速率 Mbps */
-			c.rx_rate = ((s.rx || {}).rate || 0) / 1000;   /* 下行协商速率 Mbps */
+			c.tx_rate = ((s.tx || {}).rate || 0) / 1000;   /* AP 发送速率 = 终端下行协商 Mbps */
+			c.rx_rate = ((s.rx || {}).rate || 0) / 1000;   /* AP 接收速率 = 终端上行协商 Mbps */
 			c.link = Math.max((s.tx || {}).rate || 0, (s.rx || {}).rate || 0) / 1000;
 			c.since = s.connected_time;
 			c.name = c.name || h.name;

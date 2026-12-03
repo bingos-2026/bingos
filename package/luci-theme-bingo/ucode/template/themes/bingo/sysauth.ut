@@ -10,7 +10,7 @@
 	const T = (z, e) => zh ? z : e;
 	const sprite = `${media}/icons.svg`;
 	/* 与 header.ut 的 ver 同步 bump（资源缓存版本） */
-	const ver = '20261203w';
+	const ver = '20261203z';
 	const user = duser ?? 'root';
 	const custom = fuser && fuser != user;
 	const board = ubus.call('system', 'board') ?? {};
