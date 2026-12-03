@@ -80,11 +80,9 @@ return view.extend({
 				E('span', { 'class': 'td-v6-val' }, [value || '—'])
 			]);
 
-		/* ---- 总开关 ---- */
-		const enSel = mkSel('ip6-en', masterOn ? 'on' : 'off', [
-			[ 'on', T('开启', 'On') ],
-			[ 'off', T('关闭', 'Off') ]
-		]);
+		/* ---- 总开关：td-switch 点一下开/关 ---- */
+		const enSel = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'ip6-en', 'aria-checked': masterOn ? 'true' : 'false' });
+		if (masterOn) enSel.classList.add('on');
 
 		/* ---- 互联网 IPv6 ---- */
 		const wanSt = firstAddr(data.wan6st['ipv6-address']);
@@ -143,7 +141,7 @@ return view.extend({
 
 		/* ---- 条件显隐：总开关 → 整页；WAN/LAN 模式 → 各自配置项 ---- */
 		const sync = () => {
-			const on = enSel.value == 'on';
+			const on = enSel.classList.contains('on');
 			const lanM = lanSel.value;
 			wanSec.style.display = on ? '' : 'none';
 			lanSec.style.display = on ? '' : 'none';
@@ -152,7 +150,7 @@ return view.extend({
 			lanServer.style.display = (on && lanM == 'server') ? '' : 'none';
 			lanRelay.style.display = (on && lanM == 'relay') ? '' : 'none';
 		};
-		enSel.addEventListener('change', sync);
+		enSel.addEventListener('click', () => { enSel.classList.toggle('on'); sync(); enSel.setAttribute('aria-checked', enSel.classList.contains('on') ? 'true' : 'false'); });
 		wanSel.addEventListener('change', sync);
 		lanSel.addEventListener('change', sync);
 		sync();
@@ -190,7 +188,7 @@ return view.extend({
 	},
 
 	apply() {
-		const on = (this._ctx.enSel.value == 'on');
+		const on = (this._ctx.enSel.classList.contains('on'));
 		const wanMode = document.getElementById('ip6-wan-mode').value;
 		const lanMode = document.getElementById('ip6-lan-mode').value;
 

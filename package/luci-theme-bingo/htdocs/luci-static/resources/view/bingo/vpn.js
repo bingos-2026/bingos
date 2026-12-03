@@ -32,12 +32,19 @@ return view.extend({
 			const mode = ['pptp', 'l2tp', 'wireguard'].indexOf(vpn.proto) > -1 ? vpn.proto : '';
 			const wanZone = (uci.sections('firewall', 'zone') || []).find(z =>
 				z.name == 'wan' && asList(z.network).indexOf('vpn') > -1);
+			/* 手动指定网段：route 段（interface=vpn），target 为 CIDR */
+			const routes = (uci.sections('network', 'route') || [])
+				.filter(r => r.interface == 'vpn' && r.target)
+				.map(r => r.target);
 			return {
 				mode: mode,
 				vpn: vpn,
 				peer: peer,
 				enabled: !!mode,
-				global: uci.get('network', 'wan', 'metric') == '30' && !!wanZone,
+				global: (routes.length && uci.get('network', 'wan', 'metric') != '30') ? 'manual'
+					: (uci.get('network', 'wan', 'metric') == '30' && !!wanZone ? 'on' : 'off'),
+				routes: routes,
+				keepalive: uci.get('network', 'vpn', 'auto_reconnect') != '0',
 				/* 全局代理的还原值记录（首次使用前 wan metric 应为 10） */
 				wanMetric: uci.get('network', 'wan', 'metric') || '10'
 			};
@@ -62,19 +69,71 @@ return view.extend({
 				E('span', { 'class': 'td-v6-val' }, [value || '—'])
 			]);
 
-		const enSel = mkSel('vpn-en', data.enabled ? 'on' : 'off', [
-			[ 'on', T('开启', 'On') ],
-			[ 'off', T('关闭', 'Off') ]
-		]);
+		const enSel = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'vpn-en', 'aria-checked': data.enabled ? 'true' : 'false' });
+		if (data.enabled) enSel.classList.add('on');
 		const modeSel = mkSel('vpn-mode', data.mode || 'pptp', [
 			[ 'pptp', 'PPTP' ],
 			[ 'l2tp', 'L2TP' ],
 			[ 'wireguard', 'WireGuard' ]
 		]);
-		const gSel = mkSel('vpn-global', data.global ? 'on' : 'off', [
+		const gSel = mkSel('vpn-global', data.global || 'off', [
 			[ 'on', T('全局代理（默认路由走 VPN）', 'Global (default route via VPN)') ],
+			[ 'manual', T('手动指定（按网段走 VPN）', 'Manual (per-subnet via VPN)') ],
 			[ 'off', T('仅接口路由', 'Interface routes only') ]
 		]);
+		/* 手动指定：多网段，英文逗号分隔，逐条生成 network route 走 vpn 接口 */
+		const rtIn = E('input', { id: 'vpn-routes', 'class': 'net-i', type: 'text', value: (data.routes || []).join(','), placeholder: T('如 192.168.10.0/24,10.8.0.0/16', 'e.g. 192.168.10.0/24,10.8.0.0/16') });
+		const rtGrp = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-routes' }, [T('指定网段', 'Subnets')]), rtIn]);
+		/* 代理范围三选项的差异化提示（随 gSel 切换，始终显示） */
+		const GNOTES = {
+			on: T('注：所有上网流量（默认路由）将经 VPN 转发。VPN 断开期间外网访问会中断，请谨慎用于生产环境。', 'Note: ALL traffic (default route) goes through the VPN. Internet access breaks while the VPN is down — use with caution in production.'),
+			manual: T('注：多个网段之间用英文逗号隔开，如 192.168.10.0/24,10.8.0.0/16。仅所填网段的访问流量经 VPN 转发，其余流量直连。', 'Note: separate multiple subnets with commas, e.g. 192.168.10.0/24,10.8.0.0/16. Only traffic to these subnets goes through the VPN; the rest is direct.'),
+			off: T('注：仅 VPN 接口自身的点对点路由生效（通常只有隧道两端可达），局域网设备的流量不经过 VPN。', 'Note: only the point-to-point routes of the VPN interface itself take effect (usually only both tunnel ends are reachable); LAN traffic does not go through the VPN.')
+		};
+		const rtNote = E('p', { 'class': 'md-note', id: 'vpn-rt-note' }, [GNOTES[data.global || 'off'] || GNOTES.off]);
+
+		/* 手动连接 / 断开连接：已连接时锁定设置，按钮切换语义 */
+		const callVpnUp = rpc.declare({ object: 'network.interface.vpn', method: 'up' });
+		const callVpnDown = rpc.declare({ object: 'network.interface.vpn', method: 'down' });
+		const manualBtn = E('button', { 'class': 'btn primary', 'type': 'button', id: 'vpn-manual' },
+			[T('手动连接', 'Connect now')]);
+		manualBtn.style.width = 'auto';
+
+		/* 轮询等待连接结果（拨号约 10~25 秒），最多 40 秒 */
+		this._waitUp = () => new Promise(res => {
+			const poll = (n) => L.resolveDefault(callVpnStatus(), {}).then(s => {
+				if ((s && s.up) || n <= 0) return res(s);
+				setTimeout(() => poll(n - 1), 3000);
+			});
+			poll(13);
+		});
+
+		/* 锁定/解锁 VPN 设置区（连接成功后不可修改，断开后恢复） */
+		this._setLocked = (locked) => {
+			[modeSel, gSel, rtIn].forEach(el => { el.disabled = locked; });
+			pppGrp.querySelectorAll('input').forEach(el => { el.disabled = locked; });
+			wgGrp.querySelectorAll('input').forEach(el => { el.disabled = locked; });
+		};
+
+		manualBtn.addEventListener('click', ui.createHandlerFn(this, () => {
+			const connected = manualBtn.getAttribute('data-mode') == 'connected';
+			if (connected) {
+				const el = document.getElementById('vpn-status-val');
+				if (el) el.textContent = T('正在断开…', 'Disconnecting…');
+				return Promise.resolve(callVpnDown()).then(() => this._report(4000));
+			}
+			return Promise.resolve(callVpnUp()).then(() => {
+				const el = document.getElementById('vpn-status-val');
+				if (el) el.textContent = T('正在连接…', 'Connecting…');
+				td.toast(T('已发起连接，正在拨号…', 'Connection requested, dialing…'));
+				return this._waitUp().then(() => this._report(0));
+			});
+		}));
+
+		/* ---- 保活设置：断联自动重拨（每分钟 watchdog，uci network.vpn.auto_reconnect） ---- */
+		const kaSw = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'vpn-ka', 'aria-checked': data.keepalive ? 'true' : 'false' });
+		if (data.keepalive) kaSw.classList.add('on');
+		const kaGrp = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-ka' }, [T('断联自动重拨', 'Auto reconnect')]), kaSw]);
 
 		/* ---- PPTP / L2TP 公用：服务器 + 账号密码 ---- */
 		const srv = fld('vpn-server', T('服务器地址', 'Server address'), data.vpn.server || '', 'vpn.example.com:1723');
@@ -100,26 +159,43 @@ return view.extend({
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('VPN 设置', 'VPN settings')])]),
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-mode' }, [T('VPN 类型', 'VPN type')]), modeSel]),
 			pppGrp, wgGrp,
-			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-global' }, [T('代理范围', 'Routing scope')]), gSel])
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-global' }, [T('代理范围', 'Routing scope')]), gSel]),
+			rtGrp, rtNote,
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-manual' }, [T('手动连接', 'Manual connect')]), manualBtn])
+		]);
+
+		const kaSec = E('section', { 'class': 'td-card td-sect' }, [
+			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('保活设置', 'Keepalive')])]),
+			kaGrp,
+			E('p', { 'class': 'md-note' }, [T('注：开启后系统每分钟检测 VPN 状态，断联时自动重拨（WireGuard 无连接概念，等效于自动重启接口）。', 'Note: the system checks the VPN every minute and reconnects on failure (WireGuard is connectionless — the interface is restarted instead).')])
 		]);
 
 		/* ---- 条件显隐 ---- */
 		const sync = () => {
-			const on = enSel.value == 'on';
+			const on = enSel.classList.contains('on');
+			kaSec.style.display = on ? '' : 'none';
 			settingSec.style.display = on ? '' : 'none';
 			if (on) {
 				pppGrp.style.display = (modeSel.value == 'wireguard') ? 'none' : '';
 				wgGrp.style.display = (modeSel.value == 'wireguard') ? '' : 'none';
+				rtGrp.style.display = (gSel.value == 'manual') ? '' : 'none';
+				/* 提示随代理范围选项切换，始终显示 */
+				rtNote.textContent = GNOTES[gSel.value] || GNOTES.off;
+				rtNote.style.display = '';
 			}
 		};
-		enSel.addEventListener('change', sync);
+		enSel.addEventListener('click', () => { enSel.classList.toggle('on'); sync(); enSel.setAttribute('aria-checked', enSel.classList.contains('on') ? 'true' : 'false'); });
 		modeSel.addEventListener('change', sync);
+		gSel.addEventListener('change', sync);
 		sync();
 
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' },
 			[T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
 		this._ctx = { enSel: enSel, wanMetric: data.wanMetric };
+
+		/* 页面加载即回显连接状态（短暂延时等 DOM 挂载） */
+		this._report(1200);
 
 		return E('div', { 'class': 'td-vpn' }, [
 			E('div', { 'class': 'td-head' }, [
@@ -132,25 +208,34 @@ return view.extend({
 				vpnSt
 			]),
 			settingSec,
+			kaSec,
 			applyBtn,
 			E('div', { id: 'vpn-result' })
 		]);
 	},
 
-	_report() {
-		return new Promise(res => setTimeout(res, 8000)).then(() =>
+	_report(delay) {
+		return new Promise(res => setTimeout(res, delay || 8000)).then(() =>
 			L.resolveDefault(callVpnStatus(), {}).then(s => {
+				const up = !!(s && s.up);
 				const el = document.getElementById('vpn-status-val');
-				if (el) el.textContent = (s && s.up)
+				if (el) el.textContent = up
 					? T('已连接（%s）', 'Connected (%s)').replace('%s', s.l3_device || 'vpn')
 					: T('未连接：请核对服务器地址与账号，或服务器暂不可达。', 'Not connected: check server address/credentials or reachability.');
+				const btn = document.getElementById('vpn-manual');
+				if (btn) {
+					btn.textContent = up ? T('断开连接', 'Disconnect') : T('手动连接', 'Connect now');
+					btn.setAttribute('data-mode', up ? 'connected' : 'disconnected');
+				}
+				if (this._setLocked) this._setLocked(up);
 			}));
 	},
 
 	apply() {
-		const on = (this._ctx.enSel.value == 'on');
+		const on = (this._ctx.enSel.classList.contains('on'));
 		const mode = document.getElementById('vpn-mode').value;
-		const global = document.getElementById('vpn-global').value == 'on';
+		const scope = document.getElementById('vpn-global').value;
+		const kaOn = document.getElementById('vpn-ka').classList.contains('on');
 		const val = id => document.getElementById(id).value.trim();
 
 		if (on) {
@@ -165,7 +250,22 @@ return view.extend({
 			}
 		}
 
+		/* 手动指定：解析多网段（空格/逗号分隔），逐条校验 CIDR */
+		let subnets = [];
+		if (on && scope == 'manual') {
+			subnets = val('vpn-routes').split(/[\s,]+/).filter(Boolean);
+			if (!subnets.length) { td.toast(T('请至少填写一个网段，或换回全局代理/仅接口路由', 'Enter at least one subnet, or switch back to global/interface scope')); return; }
+			for (const s of subnets) {
+				if (!/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(s) || s.split('/').some((o, i) => +o > (i ? 32 : 255))) {
+					td.toast(T('网段格式须为 CIDR（如 192.168.10.0/24）', 'Subnets must be CIDR (e.g. 192.168.10.0/24)'));
+					return;
+				}
+			}
+		}
+
 		return uci.load(['network', 'firewall']).then(() => {
+			/* 旧的手动路由段先清（代理范围切换时重建） */
+			for (const r of uci.sections('network', 'route').filter(r => r.interface == 'vpn')) uci.remove('network', r['.name']);
 			/* firewall wan zone 加/移 vpn（list 追加=读整表 concat 重写） */
 			const zones = uci.sections('firewall', 'zone');
 			const zWan = zones.find(z => z.name == 'wan');
@@ -199,8 +299,21 @@ return view.extend({
 					uci.set('network', 'vpn', 'username', val('vpn-user'));
 					uci.set('network', 'vpn', 'password', val('vpn-pass'));
 				}
-				/* 全局代理：wan metric 提到 30；仅接口路由：还原 10 */
-				uci.set('network', 'wan', 'metric', global ? '30' : (this._ctx && this._ctx.wanMetric) || '10');
+				/* 代理范围：全局=wan metric 提到 30；手动=还原 metric 并按网段加路由；仅接口=还原 */
+				if (scope == 'on') {
+					uci.set('network', 'wan', 'metric', '30');
+				} else {
+					uci.set('network', 'wan', 'metric', (this._ctx && this._ctx.wanMetric) || '10');
+					if (scope == 'manual') {
+						for (const s of subnets) {
+							const rid = uci.add('network', 'route');
+							uci.set('network', rid, 'interface', 'vpn');
+							uci.set('network', rid, 'target', s);
+						}
+					}
+				}
+				/* 保活：断联自动重拨（bingo-vpn-keepalive.sh 每分钟读该开关） */
+				uci.set('network', 'vpn', 'auto_reconnect', kaOn ? '1' : '0');
 			} else {
 				uci.remove('network', 'vpn');
 				for (const s of uci.sections('network', 'wireguard_vpn')) uci.remove('network', s['.name']);
@@ -211,7 +324,11 @@ return view.extend({
 				const box = document.getElementById('vpn-result');
 				box.innerHTML = '<div class="alert-message info"><h4>' +
 					esc(T('已保存，正在应用并等待 VPN 连接…', 'Saved, applying and waiting for the VPN…')) + '</h4></div>';
-				return this._report();
+				return this._report().then(() => {
+					/* 状态回显完成后移除提示，不留常驻条 */
+					const r = document.getElementById('vpn-result');
+					if (r) r.innerHTML = '';
+				});
 			}).catch(e => {
 				td.toast(T('应用失败：', 'Apply failed: ') + (e && e.message ? e.message : e));
 			});

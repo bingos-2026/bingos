@@ -28,6 +28,11 @@ NFTEOF
 
 start() {
 	create_table
+	# VPN 断联自动重拨 watchdog：每分钟检测（脚本内自判开关，幂等写入 crontab）
+	chmod 755 /usr/libexec/bingo-vpn-keepalive.sh 2>/dev/null
+	touch /etc/crontabs/root
+	grep -q bingo-vpn-keepalive /etc/crontabs/root || echo "* * * * * /usr/libexec/bingo-vpn-keepalive.sh" >> /etc/crontabs/root
+	/etc/init.d/cron restart 2>/dev/null
 }
 
 stop() {

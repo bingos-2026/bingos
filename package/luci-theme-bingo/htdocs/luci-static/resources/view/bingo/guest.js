@@ -46,11 +46,9 @@ return view.extend({
 				E('label', { 'for': id }, [label]),
 				E('input', { id: id, 'class': 'net-i', value: value || '' })
 			]);
-		const hid = E('select', { id: 'guest-hidden', 'class': 'net-i' }, [
-			E('option', { value: '0' }, [T('广播', 'Broadcast')]),
-			E('option', { value: '1' }, [T('隐藏', 'Hidden')])
-		]);
-		hid.value = data.hidden ? '1' : '0';
+		/* SSID 广播：td-switch 点一下开/关（广播=开） */
+		const hid = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'guest-hidden', 'aria-checked': data.hidden ? 'false' : 'true' });
+		if (!data.hidden) hid.classList.add('on');
 
 		const gkey = E('input', { id: 'guest-key', 'class': 'net-i', type: 'password', value: data.key });
 		td.pwdEye(gkey);
@@ -88,7 +86,7 @@ return view.extend({
 		const on = this._ctx.en.get();
 		const ssid = document.getElementById('guest-ssid').value.trim();
 		const key = document.getElementById('guest-key').value;
-		const hidden = document.getElementById('guest-hidden').value;
+		const hidden = document.getElementById('guest-hidden').classList.contains('on') ? '0' : '1';
 		if (on) {
 			if (!ssid) { td.toast(T('请填写访客 Wi-Fi 名称')); return; }
 			if (key.length < 8 || key.length > 63) { td.toast(T('密码须为 8–63 位')); return; }

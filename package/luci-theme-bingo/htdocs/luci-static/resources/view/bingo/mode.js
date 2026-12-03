@@ -160,7 +160,11 @@ return view.extend({
 		const apCfg = E('div', { 'class': 'md-cfg', 'id': 'md-cfg-ap' }, [
 			fld('md-ap-ip', T('本机 IP 地址', 'Device IPv4 address'), lan.ipaddr || '192.168.1.1'),
 			fld('md-ap-mask', T('子网掩码', 'Subnet mask'), lan.netmask || '255.255.255.0'),
-			fld('md-ap-gw', T('网关（选填）', 'Gateway (optional)'), lan.gateway),
+			fld('md-ap-gw', T('网关', 'Gateway'), lan.gateway),
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-ap-dns1' }, [T('主 DNS 服务器', 'Primary DNS')]),
+				E('input', { id: 'md-ap-dns1', 'class': 'net-i', type: 'text', value: (Array.isArray(lan.dns) ? lan.dns[0] : (lan.dns || '')), placeholder: T('如 223.5.5.5', 'e.g. 223.5.5.5') })]),
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-ap-dns2' }, [T('次 DNS 服务器', 'Secondary DNS')]),
+				E('input', { id: 'md-ap-dns2', 'class': 'net-i', type: 'text', value: (Array.isArray(lan.dns) ? lan.dns[1] : ''), placeholder: T('如 114.114.114.114', 'e.g. 114.114.114.114') })]),
 			E('p', { 'class': 'md-note' }, [T('WAN 口自动并入 LAN 桥当网口用；本机 DHCP 服务关闭，客户端地址由上级路由分配。若上级网络也是 192.168.1.x，请改本机 IP 避免冲突。改完本机 IP 后，请用新地址重新登录管理页。', 'The WAN port joins the LAN bridge; this device\'s DHCP server is off and clients get addresses from the upstream router. If the upstream network is also 192.168.1.x, change this IP to avoid conflicts — after applying, sign in at the new address.')])
 		]);
 
@@ -193,11 +197,15 @@ return view.extend({
 		ifMode.value = 'auto';
 		const ifIp = E('input', { id: 'md-if-ip', 'class': 'net-i', type: 'text', placeholder: T('如 192.168.10.88', 'e.g. 192.168.10.88') });
 		const ifMask = E('input', { id: 'md-if-mask', 'class': 'net-i', type: 'text', value: '255.255.255.0' });
-		const ifGw = E('input', { id: 'md-if-gw', 'class': 'net-i', type: 'text', placeholder: T('网关（选填）', 'Gateway (optional)') });
+		const ifGw = E('input', { id: 'md-if-gw', 'class': 'net-i', type: 'text', placeholder: T('如 192.168.10.1', 'e.g. 192.168.10.1') });
+		const ifDns1 = E('input', { id: 'md-if-dns1', 'class': 'net-i', type: 'text', placeholder: T('如 223.5.5.5', 'e.g. 223.5.5.5') });
+		const ifDns2 = E('input', { id: 'md-if-dns2', 'class': 'net-i', type: 'text', placeholder: T('如 114.114.114.114', 'e.g. 114.114.114.114') });
 		const ifFields = E('div', { 'class': 'net-grp', id: 'md-if-fields' }, [
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-if-ip' }, [T('IP 地址', 'IPv4 address')]), ifIp]),
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-if-mask' }, [T('子网掩码', 'Subnet mask')]), ifMask]),
-			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-if-gw' }, [T('网关', 'Gateway')]), ifGw])
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-if-gw' }, [T('网关', 'Gateway')]), ifGw]),
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-if-dns1' }, [T('主 DNS 服务器', 'Primary DNS')]), ifDns1]),
+			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-if-dns2' }, [T('次 DNS 服务器', 'Secondary DNS')]), ifDns2])
 		]);
 		const syncIfMode = () => { ifFields.style.display = (ifMode.value == 'static') ? '' : 'none'; };
 		ifMode.addEventListener('change', syncIfMode);
@@ -230,10 +238,13 @@ return view.extend({
 		/* 按当前选中模式把控件挪进对应容器（节点复用，不重建）；
 		 * 接口地址字段按模式回填：中继=LAN 接口现状，放大=WAN 接口现状 */
 		const fillIf = (sec, proto) => {
-			ifMode.value = (proto == 'static') ? 'static' : 'auto';
+			const s_dns = Array.isArray(sec.dns) ? sec.dns : (sec.dns ? [ sec.dns ] : []);
+			ifMode.value = 'auto';   /* 接口地址默认恒为自动获取，手动指定需用户自行选择 */
 			ifIp.value = sec.ipaddr || '';
 			ifMask.value = sec.netmask || '255.255.255.0';
 			ifGw.value = sec.gateway || '';
+			ifDns1.value = s_dns[0] || '';
+			ifDns2.value = s_dns[1] || '';
 			syncIfMode();
 		};
 		const moveShared = () => {
@@ -430,6 +441,9 @@ return view.extend({
 			lanSet.netmask = document.getElementById('md-ap-mask').value.trim() || '255.255.255.0';
 			const gw = document.getElementById('md-ap-gw').value.trim();
 			if (gw) lanSet.gateway = gw; else lanDel.push('gateway');
+			const a1 = document.getElementById('md-ap-dns1').value.trim();
+			const a2 = document.getElementById('md-ap-dns2').value.trim();
+			if (a1 || a2) lanSet.dns = [a1, a2].filter(v => v); else lanDel.push('dns');
 			/* AP 模式 DHCP 服务恒关，客户端地址由上级路由分配 */
 			dhcpSet.ignore = '1';
 			dhcpSet.ra = 'server'; dhcpSet.ra_slaac = '1';
@@ -448,9 +462,12 @@ return view.extend({
 				lanSet.netmask = document.getElementById('md-if-mask').value.trim() || '255.255.255.0';
 				const gw = document.getElementById('md-if-gw').value.trim();
 				if (gw) lanSet.gateway = gw; else lanDel.push('gateway');
+				const r1 = document.getElementById('md-if-dns1').value.trim();
+				const r2 = document.getElementById('md-if-dns2').value.trim();
+				if (r1 || r2) lanSet.dns = [r1, r2].filter(v => v); else lanDel.push('dns');
 			} else {
 				/* 自动获取：LAN 改 DHCP（静态字段保留在 uci，切回路由/AP 即恢复） */
-				lanDel.push('ipaddr', 'netmask', 'gateway');
+				lanDel.push('ipaddr', 'netmask', 'gateway', 'dns');
 				lanSet.proto = 'dhcp';
 			}
 			dhcpSet.ignore = '1';
@@ -470,12 +487,17 @@ return view.extend({
 				uci.set('network', 'wan', 'ipaddr', ip);
 				uci.set('network', 'wan', 'netmask', document.getElementById('md-if-mask').value.trim() || '255.255.255.0');
 				uci.set('network', 'wan', 'gateway', gw);
+				const w1 = document.getElementById('md-if-dns1').value.trim();
+				const w2 = document.getElementById('md-if-dns2').value.trim();
+				if (w1 || w2) uci.set('network', 'wan', 'dns', [w1, w2].filter(v => v));
+				else uci.unset('network', 'wan', 'dns');
 			} else {
 				/* 自动获取：wan 走 DHCP */
 				uci.set('network', 'wan', 'proto', 'dhcp');
 				uci.unset('network', 'wan', 'ipaddr');
 				uci.unset('network', 'wan', 'netmask');
 				uci.unset('network', 'wan', 'gateway');
+				uci.unset('network', 'wan', 'dns');
 			}
 			lanStatic();
 		}

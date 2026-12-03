@@ -57,13 +57,10 @@ return view.extend({
 		const ipIn = E('input', { id: 'lan-ip', 'class': 'net-i', type: 'text', value: ip });
 		const maskIn = E('input', { id: 'lan-mask', 'class': 'net-i', type: 'text', value: mask });
 
-		/* ---- DHCP 开关（dhcp.lan.ignore） ---- */
+		/* ---- DHCP 开关（dhcp.lan.ignore）：开关样式按钮 ---- */
 		const dhOn = !(dhcp.ignore == '1');
-		const dhSel = E('select', { id: 'lan-dhcp', 'class': 'net-i' }, [
-			E('option', { value: 'on' }, [T('开启', 'On')]),
-			E('option', { value: 'off' }, [T('关闭', 'Off')])
-		]);
-		dhSel.value = dhOn ? 'on' : 'off';
+		const dhSw = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'lan-dhcp', 'aria-checked': dhOn ? 'true' : 'false' });
+		if (dhOn) dhSw.classList.add('on');
 
 		/* ---- 地址池：dhcp.start 是相对子网基址的偏移，页面按真实 IP 展示/录入 ---- */
 		const base = (ip2int(ip) & (maskPrefix(mask) != null ? (maskPrefix(mask) == 0 ? 0 : (0xFFFFFFFF << (32 - maskPrefix(mask))) >>> 0) : 0xFFFFFF00)) >>> 0;
@@ -102,18 +99,20 @@ return view.extend({
 		]);
 
 		const sync = () => {
-			pool.style.display = (dhSel.value == 'on') ? '' : 'none';
-			dns1.parentNode.style.display = (dhSel.value == 'on' && dnsMode.value == 'manual') ? '' : 'none';
+			const on = dhSw.classList.contains('on');
+			pool.style.display = on ? '' : 'none';
+			dns1.parentNode.style.display = (on && dnsMode.value == 'manual') ? '' : 'none';
 			dns2.parentNode.style.display = dns1.parentNode.style.display;
+			dhSw.setAttribute('aria-checked', on ? 'true' : 'false');
 		};
-		dhSel.addEventListener('change', sync);
+		dhSw.addEventListener('click', () => { dhSw.classList.toggle('on'); sync(); });
 		dnsMode.addEventListener('change', sync);
 		sync();
 
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' },
 			[T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
-		this._ctx = { ipIn, maskIn, dhSel, startIn, endIn, leaseIn, dnsMode, dns1, dns2, dhcpOption: opts };
+		this._ctx = { ipIn, maskIn, dhSw, startIn, endIn, leaseIn, dnsMode, dns1, dns2, dhcpOption: opts };
 
 		return E('div', { 'class': 'td-lan' }, [
 			E('div', { 'class': 'td-head' }, [
@@ -124,7 +123,7 @@ return view.extend({
 				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('内网设置', 'LAN setup')])]),
 				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-ip' }, [T('设备地址', 'Device address')]), ipIn]),
 				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-mask' }, [T('子网掩码', 'Subnet mask')]), maskIn]),
-				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-dhcp' }, [T('DHCP 服务器', 'DHCP server')]), dhSel]),
+				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-dhcp' }, [T('DHCP 服务器', 'DHCP server')]), dhSw]),
 				pool
 			]),
 			applyBtn,
@@ -159,7 +158,7 @@ return view.extend({
 		const size = (pref >= 31) ? 2 : (2 ** (32 - pref));
 
 		/* ---- DHCP ---- */
-		if (c.dhSel.value == 'off') {
+		if (!c.dhSw.classList.contains('on')) {
 			setDhcp.ignore = '1';
 		} else {
 			setDhcp.ignore = '0';

@@ -48,6 +48,9 @@
         "network.interface.wan": [
           "status"
         ],
+        "network.interface.vpn": [
+          "status"
+        ],
         "network.interface.wwan": [
           "status"
         ],
@@ -206,6 +209,10 @@
       ],
       "network": [
         "reload"
+      ],
+      "network.interface.vpn": [
+        "up",
+        "down"
       ]
     },
       "uci": [

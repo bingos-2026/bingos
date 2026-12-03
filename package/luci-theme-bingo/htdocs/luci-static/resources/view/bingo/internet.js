@@ -32,6 +32,19 @@ return view.extend({
 		const wan = data.wan;
 		const oldProto = wan.proto || 'dhcp';
 
+		/* ---- VLAN：wan.device 形如 'wan.N' 视为已开启（N=VLAN ID）；复用已有的 8021q 子设备段 ----
+		 * 系统保留 VLAN ID：
+		 *   1/2 —— IPTV 单线复用方案的 LAN/WAN 数据面（iptv.js WAN_VID=2、LAN 数据面=1）；
+		 *   IPTV VLAN（bingo_iptv_tv.vid，默认 43）—— 已被组播透传面占用。
+		 * 外网 VLAN 不得与之重复。 */
+		const RES_VIDS = [1, 2];
+		const iptvVid = uci.get('network', 'bingo_iptv_tv', 'vid');
+		if (iptvVid && /^\d+$/.test(String(iptvVid))) RES_VIDS.push(+iptvVid);
+		const curDev = wan.device || 'wan';
+		const curVid = (/^wan\.(\d+)$/.exec(curDev) ? RegExp.$1 : '');
+		const vlanSec = uci.sections('network', 'device').find(s => /^wan\.\d+$/.test(s.name || '')) || null;
+		const vlanSid = vlanSec ? vlanSec['.name'] : null;
+
 		/* net-i / net-f / net-grp：互联网页输入控件类，与向导页 wz-i/wz-f/wz-grp 同规格（cascade.css） */
 		const proto = E('select', { id: 'net-proto', 'class': 'net-i' }, [
 			E('option', { value: 'dhcp' }, [T('自动获取（DHCP）', 'Automatic (DHCP)')]),
@@ -79,6 +92,21 @@ return view.extend({
 		const mtuDefault = wan.mtu || (oldProto == 'pppoe' ? '1492' : '1500');
 		const mtu = fld('net-mtu', T('MTU（字节）', 'MTU (bytes)'), mtuDefault);
 
+		/* ---- VLAN 开关（联网方式上方）：开=wan 走 wan.vid 子接口打 802.1Q 标签 ---- */
+		const vlanSw = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'net-vlan-sw', 'aria-checked': curVid ? 'true' : 'false' });
+		if (curVid) vlanSw.classList.add('on');
+		const vlanIn = E('input', { id: 'net-vlan-id', 'class': 'net-i', type: 'text', value: curVid, placeholder: T('如 100（1–4094）', 'e.g. 100 (1–4094)') });
+		const vlanGrp = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-vlan-id' }, [T('VLAN ID', 'VLAN ID')]), vlanIn]);
+		const vlanNote = E('p', { 'class': 'md-note', id: 'net-vlan-note' },
+			[T('注：VLAN 用于运营商要求外网线路打 VLAN 标签的场景（如 QINQ、专线认证）。开启后本机外网数据经指定 VLAN ID 打标转发，VLAN ID 范围 1–4094（1、2 及 IPTV VLAN 为系统保留，不可使用）；关闭则直通转发。', 'Note: VLAN tagging is for ISPs that require it on the WAN line (e.g. QINQ, dedicated-line auth). WAN traffic is tagged with the VLAN ID (1–4094; 1, 2 and the IPTV VLAN are reserved); disabled means untagged pass-through.')]);
+		const syncVlan = () => {
+			const on = vlanSw.classList.contains('on');
+			vlanGrp.style.display = on ? '' : 'none';
+			vlanSw.setAttribute('aria-checked', on ? 'true' : 'false');
+		};
+		vlanSw.addEventListener('click', () => { vlanSw.classList.toggle('on'); syncVlan(); });
+		syncVlan();
+
 		const sync = () => {
 			const p = proto.value;
 			pp.style.display = (p == 'pppoe') ? '' : 'none';
@@ -94,7 +122,7 @@ return view.extend({
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' },
 			[T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
-		this._ctx = { proto: proto, dnsMode: dnsMode };
+		this._ctx = { proto: proto, dnsMode: dnsMode, vlanSw: vlanSw, vlanSid: vlanSid, resVids: RES_VIDS };
 
 		const root = E('div', { 'class': 'td-internet' }, [
 			E('div', { 'class': 'td-head' }, [
@@ -103,8 +131,10 @@ return view.extend({
 			]),
 			E('section', { 'class': 'td-card td-sect' }, [
 				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('外网设置', 'Internet setup')])]),
+				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-vlan-sw' }, [T('VLAN', 'VLAN')]), vlanSw]),
+				vlanGrp,
 				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-proto' }, [T('联网方式', 'Connection method')]), proto]),
-				pp, st, dnsRow, dnsManual, mtu
+				pp, st, dnsRow, dnsManual, mtu, vlanNote
 			]),
 			applyBtn,
 			E('div', { id: 'net-result' })
@@ -169,6 +199,30 @@ return view.extend({
 		}
 		if (p != 'pppoe') wanDel.push('username', 'password');
 		if (p != 'static') wanDel.push('ipaddr', 'netmask', 'gateway');
+
+		/* ---- VLAN：开=建 8021q 子设备 wan.vid 并让 wan 挂上去；关=删子设备还原直通 ---- */
+		const vlanOn = ctx.vlanSw.classList.contains('on');
+		const vlanV = document.getElementById('net-vlan-id').value.trim();
+		if (vlanOn && (!/^\d+$/.test(vlanV) || +vlanV < 1 || +vlanV > 4094)) {
+			td.toast(T('VLAN ID 须为 1–4094 的整数', 'VLAN ID must be an integer between 1 and 4094'));
+			return;
+		}
+		if (vlanOn && ctx.resVids.includes(+vlanV)) {
+			td.toast(T('该 VLAN ID 为系统保留（LAN/WAN 数据面或 IPTV），请更换', 'This VLAN ID is reserved by the system (LAN/WAN data plane or IPTV), pick another'));
+			return;
+		}
+		if (vlanOn) {
+			const sid = ctx.vlanSid || uci.add('network', 'device');
+			uci.set('network', sid, 'name', 'wan.' + vlanV);
+			uci.set('network', sid, 'type', '8021q');
+			uci.set('network', sid, 'ifname', 'wan');
+			uci.set('network', sid, 'vid', vlanV);
+			uci.set('network', 'wan', 'device', 'wan.' + vlanV);
+		} else {
+			if (ctx.vlanSid) uci.remove('network', ctx.vlanSid);
+			/* 必须显式指回物理口：unset 会让 netifd 悬空（Permission denied、wan 起不来） */
+			uci.set('network', 'wan', 'device', 'wan');
+		}
 
 		/* ---- MTU：填了才写（范围 576–9000），留空=还原默认（删除自定义） ---- */
 		const mtuV = document.getElementById('net-mtu').value.trim();

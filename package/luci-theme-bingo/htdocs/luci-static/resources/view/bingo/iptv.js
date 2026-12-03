@@ -88,11 +88,9 @@ return view.extend({
 				E('span', { 'class': 'td-v6-val' }, [value || '—'])
 			]);
 
-		/* ---- 总开关 ---- */
-		const enSel = mkSel('iptv-en', data.on ? 'on' : 'off', [
-			[ 'on', T('开启', 'On') ],
-			[ 'off', T('关闭', 'Off') ]
-		]);
+		/* ---- 总开关：td-switch 点一下开/关 ---- */
+		const enSel = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'iptv-en', 'aria-checked': data.on ? 'true' : 'false' });
+		if (data.on) enSel.classList.add('on');
 
 		/* ---- 机顶盒端口 ---- */
 		const portItems = data.lanPorts.map(p => [p, data.usedBy[p]
@@ -120,13 +118,13 @@ return view.extend({
 
 		/* ---- 条件显隐 + 说明文字 ---- */
 		const sync = () => {
-			const on = enSel.value == 'on';
+			const on = enSel.classList.contains('on');
 			settingSec.style.display = on ? '' : 'none';
 			if (on) modeHint.textContent = modeSel.value == 'reuse'
 				? T('复用口：该口保留普通局域网（untag），同时透传带 VLAN 标签的 IPTV 流量，适合接支持 VLAN 的机顶盒或下游光猫。', 'Shared port: keeps the regular LAN (untagged) and also passes tagged IPTV traffic — for VLAN-aware STBs or a downstream ONT.')
 				: T('专用口：该口从局域网中移出，仅转发 IPTV 组播/单播流量，适合接普通机顶盒。', 'Dedicated port: removed from the LAN and carries IPTV traffic only — for a regular STB.');
 		};
-		enSel.addEventListener('change', sync);
+		enSel.addEventListener('click', () => { enSel.classList.toggle('on'); sync(); enSel.setAttribute('aria-checked', enSel.classList.contains('on') ? 'true' : 'false'); });
 		modeSel.addEventListener('change', sync);
 		sync();
 
@@ -151,7 +149,7 @@ return view.extend({
 	},
 
 	apply() {
-		const on = (this._ctx.enSel.value == 'on');
+		const on = (this._ctx.enSel.classList.contains('on'));
 		const stb = document.getElementById('iptv-stb').value;
 		const reuse = document.getElementById('iptv-mode').value == 'reuse';
 		const vid = String(document.getElementById('iptv-vid').value.trim());
