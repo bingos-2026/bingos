@@ -184,7 +184,7 @@ return view.extend({
 				: T('现在没有设备在线。', 'No devices online right now.');
 
 		if (this.mode.mode == 'dhcp') {
-			const rows = list;
+			const rows = list.filter(r => !(r.mac && this.statics && this.statics[r.mac.toUpperCase()]));
 			const html = rows.length ? rows.map(c => this.drow(c)).join('') : '';
 			const body = $('td-dbody');
 			if (body._html !== html) body.innerHTML = body._html = html;
@@ -209,10 +209,14 @@ return view.extend({
 		}
 	},
 
+	/* 在线用户操作标识：静态IP / 黑名单为标签，否则提供固定IP按钮；未拉黑再给黑名单按钮 */
 	action(c) {
 		const macU = (c.mac || '').toUpperCase();
-		if (macU && this.statics && this.statics[macU]) return `<span class="td-tag">${esc(T('静态IP', 'Static'))}</span>`;
-		if (c.mac && c.ip) return `<button type="button" class="btn small" data-fix="${esc(c.mac)}" data-ip="${esc(c.ip)}" data-name="${esc(c.display || '')}">${esc(T('固定IP', 'Reserve IP'))}</button>`;
+		const tags = [];
+		if (macU && this.statics && this.statics[macU]) tags.push(`<span class="td-tag">${esc(T('静态IP', 'Static'))}</span>`);
+		if (macU && this.blacks && this.blacks[macU]) tags.push(`<span class="td-tag td-tag-block">${esc(T('黑名单', 'Blocked'))}</span>`);
+		if (tags.length) return tags.join(' ');
+		if (c.mac && c.ip) return `<button type="button" class="btn small" data-fix="${esc(c.mac)}" data-ip="${esc(c.ip)}" data-name="${esc(c.display || '')}">${esc(T('固定IP', 'Reserve IP'))}</button><button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>`;
 		return '';
 	},
 
@@ -222,14 +226,12 @@ return view.extend({
 		const r = this.rtRates && this.rtRates[macU];
 		const fmt = v => (v >= 100 ? Math.round(v) : v.toFixed(1)) + ' Mbps';
 		const rate = r ? `↓${fmt(r.down)} / ↑${fmt(r.up)}` : '—';
-		const blk = (c.mac && !this.blacks[macU])
-			? ` <button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>` : '';
 		return `<tr>
 			<td>${esc(c.display)}</td>
 			<td>${esc(c.ip || '—')}</td>
 			<td>${esc(c.mac || '—')}</td>
 			<td>${esc(rate)}</td>
-			<td>${this.action(c)}${blk}</td>
+			<td>${this.action(c)}</td>
 		</tr>`;
 	},
 
@@ -243,8 +245,6 @@ return view.extend({
 		const rx = c.rx_rate ? fmt(c.rx_rate) : '—';
 		const tx = c.tx_rate ? fmt(c.tx_rate) : '—';
 		const rate = r ? `↓${fmt(r.down)} / ↑${fmt(r.up)}` : '—';
-		const blk = (c.mac && !this.blacks[macU])
-			? ` <button type="button" class="btn small" data-black="${esc(c.mac)}">${esc(T('黑名单', 'Block'))}</button>` : '';
 		return `<tr>
 			<td>${esc(c.display)}<br><span style="font-size:12px;color:var(--ink-3,#999)">Wi‑Fi ${esc(td.bandName(c.band))}</span></td>
 			<td>${esc(c.ip || '—')}</td>
@@ -252,7 +252,7 @@ return view.extend({
 			<td>${esc(sig)}</td>
 			<td>${esc(T('↓', ''))}${esc(tx)} / ${esc(T('↑', ''))}${esc(rx)}</td>
 			<td>${esc(rate)}</td>
-			<td>${this.action(c)}${blk}</td>
+			<td>${this.action(c)}</td>
 		</tr>`;
 	},
 
