@@ -29,6 +29,14 @@ define Package/luci-theme-bingo/conffiles
 /etc/config/bingo
 endef
 
+define Package/luci-theme-bingo/postinst
+#!/bin/sh
+# ipk 装包会丢 root/ 下脚本的执行位（netifd proto 脚本不可执行则不被加载）
+chmod 755 "$${IPKG_INSTROOT:-}/usr/libexec/bingo-vpn-keepalive.sh" \
+	"$${IPKG_INSTROOT:-}/lib/netifd/proto/openvpn.sh" \
+	"$${IPKG_INSTROOT:-}/lib/netifd/openvpn-up.sh" 2>/dev/null
+endef
+
 define Package/luci-theme-bingo/postrm
 #!/bin/sh
 [ "$$1" = upgrade ] && exit 0
