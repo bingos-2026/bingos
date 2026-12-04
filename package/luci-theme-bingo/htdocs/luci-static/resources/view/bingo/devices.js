@@ -109,7 +109,8 @@ return view.extend({
 					<th>${esc(T('主机名', 'Hostname'))}</th><th>IP</th><th>MAC</th><th>${esc(T('租约剩余', 'Lease left'))}</th><th>${esc(T('操作', 'Actions'))}</th>
 				</tr></thead>
 				<tbody id="td-dbody"></tbody>
-			</table><p class="td-empty-row" id="td-tempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p></section>`
+			</table><p class="td-empty-row" id="td-tempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
+			<p class="td-hint">${esc(T('注：租约——路由器分配给设备 IP 地址的有效期。租期内设备可正常使用该地址，到期前会自动续约；「租约剩余」倒计时归零前设备持续在线则会自动延长。静态IP（固定IP）设备的地址长期固定，不受租约到期影响。', 'Note: Lease — the validity period of the IP address assigned to a device. It auto-renews before expiry as long as the device stays online. Devices with a static IP keep their address permanently and are not affected by lease expiry.'))}</p></section>`
 			: this.mode.mode == 'list'
 			? `<section class="td-card td-tablecard"><table class="table" id="td-otable">
 				<thead><tr>
@@ -184,7 +185,8 @@ return view.extend({
 				: T('现在没有设备在线。', 'No devices online right now.');
 
 		if (this.mode.mode == 'dhcp') {
-			const rows = list.filter(r => !(r.mac && this.statics && this.statics[r.mac.toUpperCase()]));
+			/* 静态IP用户也纳入列表（带静态IP标签），不再排除 */
+			const rows = list;
 			const html = rows.length ? rows.map(c => this.drow(c)).join('') : '';
 			const body = $('td-dbody');
 			if (body._html !== html) body.innerHTML = body._html = html;
