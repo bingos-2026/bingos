@@ -957,7 +957,9 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-pal .ck{width:20px;height:20px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;opacity:0;transition:opacity var(--fast) var(--ease)}
 .td-pal.on .ck{opacity:1}
 .td-pal .ck svg{width:12px;height:12px;stroke-width:2.4}
-.td-hint{display:flex;gap:10px;padding:14px 16px;margin:4px 0 20px;border-radius:var(--r-md);background:var(--canvas);color:var(--ink-2);font-size:13px}
+/* 说明文案全站统一版式（同 VPN .md-note）：无背景，顶部虚线与内容隔开 */
+.td-hint{display:block;padding:10px 0 0;margin:12px 0 0;border-top:1px dashed var(--line);background:none;border-radius:0;color:var(--ink-2);font-size:13px;line-height:1.6}
+.td-hint svg{display:none}
 .td-actions{margin:-6px 0 20px}
 .td-actions .btn{min-width:120px}
 .tm-btns{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
@@ -1071,7 +1073,8 @@ body:has(.td-mode) .cbi-page-actions{display:none!important}
 .md-card p{margin:6px 0 0;font-size:13px;color:var(--ink-2);line-height:1.5}
 .md-cfg{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:16px}
 .md-note{font-size:13px;color:var(--ink-2);line-height:1.6;margin:12px 0 0;padding-top:10px;border-top:1px dashed var(--line)}
-.md-hint{font-size:12px;color:var(--ink-3)}
+.td-hr{border-top:1px dashed var(--line);margin:12px 0}
+.md-hint{font-size:13px;color:var(--ink-2);line-height:1.6;margin:12px 0 0;padding-top:10px;border-top:1px dashed var(--line)}
 /* 多WAN 页：上行状态行 + 状态点（绿=在线，红=离线，灰=未知/未参与） */
 .td-multiwan{max-width:1440px}
 body:has(.td-multiwan) .cbi-page-actions{display:none!important}

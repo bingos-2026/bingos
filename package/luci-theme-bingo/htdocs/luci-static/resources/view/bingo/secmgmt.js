@@ -58,7 +58,7 @@ return view.extend({
 		const cardPw = mkCard(T('管理密码', 'Admin password'), [
 			mkRow(T('新密码', 'New password'), pw1),
 			mkRow(T('确认新密码', 'Confirm'), pw2),
-			E('div', { 'class': 'md-hint' }, [T('留空表示不修改密码。出厂默认密码建议尽快更改。', 'Leave empty to keep current password.')])
+			E('div', { 'class': 'md-hint' }, [T('注：管理员密码——留空表示不修改密码。出厂默认密码建议尽快更改。', 'Note: Admin password — leave empty to keep current password.')])
 		]);
 
 		/* ---- 卡片 2：WEB 管理 ---- */

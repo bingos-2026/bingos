@@ -152,7 +152,7 @@ return view.extend({
 		const routerCfg = E('div', { 'class': 'md-cfg', 'id': 'md-cfg-router' }, [
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-proto' }, [T('联网方式', 'Connection method')]), proto]),
 			pp, st, dnsRow, dnsManual,
-			E('p', { 'class': 'md-note' }, [T('同时恢复：LAN 静态地址（沿用上次设置）、本机 DHCP 服务开启、WAN 口独占。', 'Also restores: static LAN address (as previously set), built-in DHCP server on, WAN port dedicated.')])
+			E('p', { 'class': 'md-note' }, [T('注：AP 模式——同时恢复：LAN 静态地址（沿用上次设置）、本机 DHCP 服务开启、WAN 口独占。', 'Note: AP mode — also restores: static LAN address (as previously set), built-in DHCP server on, WAN port dedicated.')])
 		]);
 
 		/* ---- AP 模式：LAN IP / 掩码 / 网关（DHCP 服务恒关，由上级分配） ---- */
@@ -165,7 +165,7 @@ return view.extend({
 				E('input', { id: 'md-ap-dns1', 'class': 'net-i', type: 'text', value: (Array.isArray(lan.dns) ? lan.dns[0] : (lan.dns || '')), placeholder: T('如 223.5.5.5', 'e.g. 223.5.5.5') })]),
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'md-ap-dns2' }, [T('次 DNS 服务器', 'Secondary DNS')]),
 				E('input', { id: 'md-ap-dns2', 'class': 'net-i', type: 'text', value: (Array.isArray(lan.dns) ? lan.dns[1] : ''), placeholder: T('如 114.114.114.114', 'e.g. 114.114.114.114') })]),
-			E('p', { 'class': 'md-note' }, [T('WAN 口自动并入 LAN 桥当网口用；本机 DHCP 服务关闭，客户端地址由上级路由分配。若上级网络也是 192.168.1.x，请改本机 IP 避免冲突。改完本机 IP 后，请用新地址重新登录管理页。', 'The WAN port joins the LAN bridge; this device\'s DHCP server is off and clients get addresses from the upstream router. If the upstream network is also 192.168.1.x, change this IP to avoid conflicts — after applying, sign in at the new address.')])
+			E('p', { 'class': 'md-note' }, [T('注：中继/放大——WAN 口自动并入 LAN 桥当网口用；本机 DHCP 服务关闭，客户端地址由上级路由分配。若上级网络也是 192.168.1.x，请改本机 IP 避免冲突。改完本机 IP 后，请用新地址重新登录管理页。', 'Note: Repeater/Extender — the WAN port joins the LAN bridge; this device\'s DHCP server is off and clients get addresses from the upstream router. If the upstream network is also 192.168.1.x, change this IP to avoid conflicts — after applying, sign in at the new address.')])
 		]);
 
 		/* ---- 中继/放大共用：频段 + 扫描选 SSID + 密码 ---- */

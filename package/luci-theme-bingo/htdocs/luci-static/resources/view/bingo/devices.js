@@ -117,7 +117,7 @@ return view.extend({
 				</tr></thead>
 				<tbody id="td-obody"></tbody>
 			</table><p class="td-empty-row" id="td-oempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
-			<p class="td-hint" style="margin-top:8px;font-size:12px;color:var(--ink-soft,#888)">${esc(T('注：上下行速率为实时统计（约5秒刷新），需关闭快速转发功能「硬件/软件转发」方可正常统计。', 'Note: Up/Down rates are real-time (refreshed every ~5s). Both hardware and software flow offloading must be disabled for accurate accounting.'))}</p></section>`
+			<p class="td-hint">${esc(T('注：上行/下行速率——实时统计（约5秒刷新），需关闭快速转发功能「硬件/软件转发」方可正常统计。', 'Note: Up/Down rates — real-time statistics (refreshed every ~5s). Both hardware and software flow offloading must be disabled for accurate accounting.'))}</p></section>`
 			: this.mode.mode == 'wifi'
 			? `<section class="td-card td-tablecard"><table class="table" id="td-wtable">
 				<thead><tr>
@@ -125,7 +125,7 @@ return view.extend({
 				</tr></thead>
 				<tbody id="td-wbody"></tbody>
 			</table><p class="td-empty-row" id="td-wempty" hidden>${esc(T('这里暂时没有设备', 'No devices here'))}</p>
-			<p class="td-hint" style="margin-top:8px;font-size:12px;color:var(--ink-soft,#888)">${esc(T('注：上下行速率为实时统计（约5秒刷新），需关闭快速转发功能「硬件/软件转发」方可正常统计。', 'Note: Up/Down rates are real-time (refreshed every ~5s). Both hardware and software flow offloading must be disabled for accurate accounting.'))}</p></section>`
+			<p class="td-hint">${esc(T('注：上行/下行速率——实时统计（约5秒刷新），需关闭快速转发功能「硬件/软件转发」方可正常统计。', 'Note: Up/Down rates — real-time statistics (refreshed every ~5s). Both hardware and software flow offloading must be disabled for accurate accounting.'))}</p></section>`
 			: `<section class="td-card"><div class="td-devlist" id="td-dlist"></div></section>`;
 		const root = td.html(`<div class="td-devices">
 			<div class="td-head"><div>

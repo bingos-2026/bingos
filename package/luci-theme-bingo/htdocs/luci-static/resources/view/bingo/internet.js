@@ -98,7 +98,7 @@ return view.extend({
 		const vlanIn = E('input', { id: 'net-vlan-id', 'class': 'net-i', type: 'text', value: curVid, placeholder: T('如 100（1–4094）', 'e.g. 100 (1–4094)') });
 		const vlanGrp = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-vlan-id' }, [T('VLAN ID', 'VLAN ID')]), vlanIn]);
 		const vlanNote = E('p', { 'class': 'md-note', id: 'net-vlan-note' },
-			[T('注：VLAN 用于运营商要求外网线路打 VLAN 标签的场景（如 QINQ、专线认证）。开启后本机外网数据经指定 VLAN ID 打标转发，VLAN ID 范围 1–4094（1、2 及 IPTV VLAN 为系统保留，不可使用）；关闭则直通转发。', 'Note: VLAN tagging is for ISPs that require it on the WAN line (e.g. QINQ, dedicated-line auth). WAN traffic is tagged with the VLAN ID (1–4094; 1, 2 and the IPTV VLAN are reserved); disabled means untagged pass-through.')]);
+			[T('注：外网 VLAN——用于运营商要求外网线路打 VLAN 标签的场景（如 QINQ、专线认证）。开启后本机外网数据经指定 VLAN ID 打标转发，VLAN ID 范围 1–4094（1、2 及 IPTV VLAN 为系统保留，不可使用）；关闭则直通转发。', 'Note: WAN VLAN — for ISPs that require VLAN tagging on the WAN line (e.g. QINQ, dedicated-line auth). WAN traffic is tagged with the VLAN ID (1–4094; 1, 2 and the IPTV VLAN are reserved); disabled means untagged pass-through.')]);
 		const syncVlan = () => {
 			const on = vlanSw.classList.contains('on');
 			vlanGrp.style.display = on ? '' : 'none';

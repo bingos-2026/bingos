@@ -252,7 +252,7 @@ return view.extend({
 				zoneWrap,
 				E('h2', {}, [T('转发规则', 'Traffic rules')]),
 				tbl, addBtn,
-				E('div', { 'class': 'td-hint' }, [T('端口转发与 DMZ 在「高级」页设置；访客网络在 Wi-Fi 分组的访客网络页。', 'Port forwarding & DMZ live in the Advanced group; guest network in Wi-Fi group.')])
+				E('div', { 'class': 'td-hint' }, [T('注：功能入口——端口转发与 DMZ 在「高级」页设置；访客网络在 Wi-Fi 分组的访客网络页。', 'Note: Where to find — port forwarding & DMZ live in the Advanced group; guest network in Wi-Fi group.')])
 			],
 			apply: this.apply
 		});

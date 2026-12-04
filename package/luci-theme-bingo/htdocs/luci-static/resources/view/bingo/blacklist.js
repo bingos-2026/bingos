@@ -53,7 +53,7 @@ return view.extend({
 					<input id="bl-mac" type="text" placeholder="MAC  00:11:22:33:44:55">
 					<button type="button" class="btn cbi-button-add" id="bl-addbtn">${esc(T('添加', 'Add'))}</button>
 				</div>
-				<p class="td-hint">${esc(T('名单内的设备将被禁止上网（不影响局域网内互访）。也可在「在线用户」页对设备一键加入。', 'Devices on the list are blocked from internet access (LAN access is not affected). You can also block devices from the Online Users page.'))}</p>
+				<p class="td-hint">${esc(T('注：黑名单——名单内的设备将被禁止上网（不影响局域网内互访）。也可在「在线用户」页对设备一键加入。', 'Note: Blocklist — devices on the list are blocked from internet access (LAN access is not affected). You can also block devices from the Online Users page.'))}</p>
 			</section>`;
 		root.querySelector('#bl-addbtn').addEventListener('click', ev => this.add(ev.currentTarget));
 		root.addEventListener('click', ev => {
