@@ -1270,7 +1270,7 @@ body:has(.td-spec) .cbi-page-actions{display:none!important}
 #view .td-tablecard th,#view .td-tablecard td{padding:8px 10px}
 #view .td-sect-t{margin:0 0 10px}
 #view .si-add{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-#view .si-add input{flex:1 1 160px;min-width:0;box-sizing:border-box;font-size:14px;margin:0}
+#view .si-add input{flex:0 0 360px;max-width:100%;min-width:0;box-sizing:border-box;font-size:14px;margin:0}
 #view #arp-body td{border-top:1px solid var(--line-soft);padding:8px 14px;text-align:center}
 #view table.table th{padding:8px 14px;text-align:center;font-weight:500;font-size:13px;color:var(--ink-3)}
 #view .td-tag{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--tint);color:var(--ink);font-size:12px;font-weight:600}
