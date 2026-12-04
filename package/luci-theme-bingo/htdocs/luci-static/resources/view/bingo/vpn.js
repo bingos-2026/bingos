@@ -90,6 +90,11 @@ return view.extend({
 			manual: T('注：代理范围（手动指定）——多个网段之间用英文逗号隔开，如 192.168.10.0/24,10.8.0.0/16。仅所填网段的访问流量经 VPN 转发，其余流量直连。', 'Note: Routing scope (Manual) — separate multiple subnets with commas, e.g. 192.168.10.0/24,10.8.0.0/16. Only traffic to these subnets goes through the VPN; the rest is direct.'),
 			off: T('注：代理范围（仅接口路由）——仅 VPN 接口自身的点对点路由生效（通常只有隧道两端可达），局域网设备的流量不经过 VPN。', 'Note: Routing scope (Interface routes only) — only the point-to-point routes of the VPN interface itself take effect (usually only both tunnel ends are reachable); LAN traffic does not go through the VPN.')
 		};
+		const GNOTES_WG = {
+			on: T('注：代理范围（全局代理）——「允许的网段」为 0.0.0.0/0，所有上网流量（默认路由）经 VPN 转发。VPN 断开期间外网访问会中断，请谨慎用于生产环境。', 'Note: Routing scope (Global) — Allowed IPs is 0.0.0.0/0: ALL traffic (default route) goes through the VPN. Internet access breaks while the VPN is down — use with caution in production.'),
+			manual: T('注：代理范围（手动指定）——「允许的网段」填目标网段，多个用英文逗号隔开（如 192.168.10.0/24,10.8.0.0/16）。仅这些网段的访问流量经 VPN 转发，其余流量直连。', 'Note: Routing scope (Manual) — set Allowed IPs to the target subnets, comma-separated (e.g. 192.168.10.0/24,10.8.0.0/16). Only those subnets go through the VPN; the rest is direct.'),
+			off: T('注：代理范围（仅接口路由）——「允许的网段」仅填隧道网段（如 172.100.3.0/24），仅隧道两端可达，局域网设备的流量不经过 VPN。', 'Note: Routing scope (Interface routes only) — Allowed IPs covers the tunnel subnet only (e.g. 172.100.3.0/24); only both tunnel ends are reachable, LAN traffic does not go through the VPN.')
+		};
 		const rtNote = E('p', { 'class': 'md-note', id: 'vpn-rt-note' }, [GNOTES[data.global || 'off'] || GNOTES.off]);
 	/* 分隔横线：与注说明（.md-note）的 border-top 同款 */
 	const hrLine = E('div', { 'class': 'td-hr' });
@@ -144,12 +149,14 @@ return view.extend({
 		const pppGrp = E('div', { 'class': 'net-grp' }, [ srv, user, pass ]);
 
 		/* ---- WireGuard ---- */
+		const allowIn = fld('vpn-wg-allow', T('允许的网段', 'Allowed IPs'), (asList(data.peer.allowed_ips)[0]) || '0.0.0.0/0', '0.0.0.0/0');
+		const allowInput = allowIn.querySelector('input');
 		const wgGrp = E('div', { 'class': 'net-grp' }, [
 			fld('vpn-wg-key', T('本端私钥', 'Local private key'), data.vpn.private_key || '', T('Base64 私钥', 'Base64 private key')),
-			fld('vpn-wg-addr', T('本端地址', 'Local address'), (asList(data.vpn.address)[0]) || '', '10.8.0.2/24'),
+			fld('vpn-wg-addr', T('本端地址', 'Local address'), (asList(data.vpn.addresses)[0]) || '', '172.100.3.2/32'),
 			fld('vpn-wg-pub', T('对端公钥', 'Peer public key'), data.peer.public_key || '', T('Base64 公钥', 'Base64 public key')),
 			fld('vpn-wg-ep', T('对端 Endpoint', 'Peer endpoint'), (data.peer.endpoint_host || '') + ((data.peer.endpoint_port && data.peer.endpoint_port != '51820') ? ':' + data.peer.endpoint_port : ''), 'vpn.example.com:51820'),
-			fld('vpn-wg-allow', T('允许的网段', 'Allowed IPs'), (asList(data.peer.allowed_ips)[0]) || '0.0.0.0/0', '0.0.0.0/0')
+			allowIn
 		]);
 
 		const vpnSt = E('div', { 'class': 'net-f' }, [
@@ -162,6 +169,7 @@ return view.extend({
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-mode' }, [T('VPN 类型', 'VPN type')]), modeSel]),
 			pppGrp, wgGrp,
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-global' }, [T('代理范围', 'Routing scope')]), gSel]),
+			rtGrp,
 			E('div', { 'class': 'net-f' }, [E('label', { 'for': 'vpn-manual' }, [T('手动连接', 'Manual connect')]), manualBtn]),
 			rtNote
 		]);
@@ -178,14 +186,39 @@ return view.extend({
 			kaSec.style.display = on ? '' : 'none';
 			settingSec.style.display = on ? '' : 'none';
 			if (on) {
-				pppGrp.style.display = (modeSel.value == 'wireguard') ? 'none' : '';
-				wgGrp.style.display = (modeSel.value == 'wireguard') ? '' : 'none';
-				rtGrp.style.display = (gSel.value == 'manual') ? '' : 'none';
-				/* 提示随代理范围选项切换，始终显示 */
-				rtNote.textContent = GNOTES[gSel.value] || GNOTES.off;
+				const isWg = modeSel.value == 'wireguard';
+				pppGrp.style.display = isWg ? 'none' : '';
+				wgGrp.style.display = isWg ? '' : 'none';
+				rtGrp.style.display = (gSel.value == 'manual' && !isWg) ? '' : 'none';
+				/* 提示随代理范围选项切换，始终显示；WireGuard 用「允许的网段」口径的专属提示 */
+				rtNote.textContent = (isWg ? GNOTES_WG : GNOTES)[gSel.value] || (isWg ? GNOTES_WG.off : GNOTES.off);
 				rtNote.style.display = '';
 			}
 		};
+		/* 网段字段 ↔ 代理范围 联动（所有模式）：WireGuard=允许的网段；PPTP/L2TP=指定网段 */
+		const scopeFromVal = v => {
+			v = (v || '').trim();
+			if (v == '0.0.0.0/0' || v == '::/0') return 'on';
+			if (!v) return 'off';
+			return 'manual';
+		};
+		allowInput.addEventListener('change', () => {
+			if (modeSel.value != 'wireguard') return;
+			gSel.value = scopeFromVal(allowInput.value);
+			sync();
+		});
+		rtIn.addEventListener('change', () => {
+			if (modeSel.value == 'wireguard') return;
+			gSel.value = scopeFromVal(rtIn.value);
+			sync();
+		});
+		gSel.addEventListener('change', () => {
+			if (modeSel.value != 'wireguard') return;
+			const addr = (document.getElementById('vpn-wg-addr') || {}).value || '';
+			if (gSel.value == 'on') allowInput.value = '0.0.0.0/0';
+			else if (gSel.value == 'off') allowInput.value = /\d+\.\d+\.\d+\.\d+\/\d+/.test(addr) ? addr.replace(/\.\d+\/\d+$/, '.0/24') : allowInput.value;
+			else if (allowInput.value.trim() == '0.0.0.0/0') allowInput.value = '';
+		});
 		enSel.addEventListener('click', () => { enSel.classList.toggle('on'); sync(); enSel.setAttribute('aria-checked', enSel.classList.contains('on') ? 'true' : 'false'); });
 		modeSel.addEventListener('change', sync);
 		gSel.addEventListener('change', sync);
@@ -223,7 +256,7 @@ return view.extend({
 				const up = !!(s && s.up);
 				const el = document.getElementById('vpn-status-val');
 				if (el) el.textContent = up
-					? T('已连接（%s）', 'Connected (%s)').replace('%s', s.l3_device || 'vpn')
+					? T('已连接（%s）', 'Connected (%s)').replace('%s', ({ pptp: 'PPTP', l2tp: 'L2TP', wireguard: 'WireGuard' })[s.proto] || s.l3_device || 'VPN')
 					: T('未连接：请核对服务器地址与账号，或服务器暂不可达。', 'Not connected: check server address/credentials or reachability.');
 				const btn = document.getElementById('vpn-manual');
 				if (btn) {
@@ -283,10 +316,10 @@ return view.extend({
 				if (!uci.get('network', 'vpn')) uci.add('network', 'interface', 'vpn');
 				uci.set('network', 'vpn', 'proto', mode);
 				/* 切协议清理不相关字段 */
-				for (const o of ['server', 'username', 'password', 'private_key', 'address']) uci.unset('network', 'vpn', o);
+				for (const o of ['server', 'username', 'password', 'private_key', 'addresses']) uci.unset('network', 'vpn', o);
 				if (mode == 'wireguard') {
 					uci.set('network', 'vpn', 'private_key', val('vpn-wg-key'));
-					uci.set('network', 'vpn', 'address', [ val('vpn-wg-addr') || '10.8.0.2/24' ]);
+					uci.set('network', 'vpn', 'addresses', [ val('vpn-wg-addr') || '172.100.3.2/32' ]);
 					const ep = val('vpn-wg-ep').split(':');
 					const host = ep[0], port = (ep.length > 1 && /^\d+$/.test(ep[1])) ? ep[1] : '51820';
 					for (const s of uci.sections('network', 'wireguard_vpn')) uci.remove('network', s['.name']);
