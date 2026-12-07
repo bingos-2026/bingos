@@ -41,6 +41,10 @@ if [ "$MODE" != "--pack-only" ]; then
     # 1c) os-release 的 OPENWRT_RELEASE 同步（ubus system board → 页面固件版本真正源头）
     sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"BingOS_WR_V$T\"#" package/base-files/files/usr/lib/os-release
 
+    # 1d) 主题打包版本 Bingo_V<yyyyMMddHHMM> 注入 common.js（总览页「主题版本」行）
+    sed -i "s#^const BUILD = 'Bingo_V0';#const BUILD = 'Bingo_V$T';#" \
+        package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
+
     # 2) 强制重编 base-files（clean compile；勿 rm build_dir root.*）
     echo "==> 重编 base-files"
     make package/base-files/clean package/base-files/compile -j$(nproc)
@@ -55,6 +59,8 @@ if [ "$MODE" != "--pack-only" ]; then
     sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='%D %V %C'#" "$REL"
     sed -i "s#^ BingOS_WR_V.*# BingOS_WR_V0#" package/base-files/files/etc/banner
     sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"BingOS_WR_V0\"#" package/base-files/files/usr/lib/os-release
+    sed -i "s#^const BUILD = 'Bingo_V.*';#const BUILD = 'Bingo_V0';#" \
+        package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 fi
 
 # 5) 镜像改名拷贝
