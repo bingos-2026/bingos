@@ -1,0 +1,194 @@
+#!/bin/sh
+# factory-tool - 产测工具（WR1811KJ / MT7621）：MAC 管理（get/set/mode），
+#   后续产测项（SN 写入、校准、整机自检）以子命令形式扩展到本工具。
+#
+# MAC 存储布局（实测自设备 Factory 分区）：
+#   0x0004  Wi-Fi base MAC（2.4G/5G 由驱动推导）
+#   0x3fff0 LAN MAC（br-lan）
+#   0x3fff6 WAN MAC
+#
+# 参考：Tenhot2026/immortalwrt-mt798x target/linux/mediatek/base-files/sbin/factory-tool
+# 差异：MT798x 以 Wi-Fi base 为锚（lan=base-1, wan=base-2）；本机以 ethernet MAC 为锚，
+#       set 时 lan=入参、wan=入参+1、wifi base=入参+2，三块地址连续不冲突。
+
+. /lib/functions.sh
+. /lib/functions/system.sh
+
+ETH_OFFSET=$((0x3fff4))
+WAN_OFFSET=$((0x3fffa))
+WIFI_OFFSET=$((0x0004))
+
+usage() {
+	echo "Usage: $0 {mac get|mac set <MAC>|mode [test|user]}"
+	echo " MAC 管理："
+	echo " mac get          读取 Factory 分区中的 LAN/WAN/Wi-Fi MAC"
+	echo " mac set <MAC>    修改 MAC（lan=MAC, wan=MAC+1, wifi=MAC+2）"
+	echo "                  仅产测模式下放行（mode test），写入后需重启生效"
+	echo " 模式管理："
+	echo " mode             查看当前模式（user / test）"
+	echo " mode test        切入产测模式（允许写 MAC；重启后自动回用户模式）"
+	echo " mode user        切回用户模式（禁止写 MAC）"
+	exit 1
+}
+
+MODE_FLAG="/tmp/factory-test-mode"
+
+mode_get() {
+	[ -e "$MODE_FLAG" ] && echo "test（产测模式：允许写入 MAC）" || echo "user（用户模式：MAC 只读）"
+}
+
+mode_set() {
+	case "$1" in
+		test)
+			[ "$(id -u)" = 0 ] || fail "需要 root 权限"
+			touch "$MODE_FLAG" && echo "已切入产测模式（重启后自动回用户模式）" ;;
+		user)
+			rm -f "$MODE_FLAG" && echo "已切回用户模式" ;;
+		*) echo "当前模式：$(mode_get)" ;;
+	esac
+}
+
+fail() {
+	echo "ERROR: $*" >&2
+	exit 1
+}
+
+valid_mac() {
+	printf '%s\n' "$1" | grep -qE '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$' || return 1
+	[ "$1" != "00:00:00:00:00:00" ] || return 1
+	# 单播 MAC：首字节最低位（组播位）必须为 0
+	[ $((0x${1%%:*} & 1)) -eq 0 ]
+}
+
+find_factory() {
+	local dev i name
+	for i in /sys/class/mtd/mtd[0-9]*; do
+		name=$(cat "$i/name" 2>/dev/null)
+		case "$name" in
+			[Ff]actory)
+				dev="/dev/mtdblock${i##*mtd}"
+				echo "${i##*mtd} $dev"
+				return 0 ;;
+		esac
+	done
+	return 1
+}
+
+read_mac() {
+	# $1=device $2=offset
+	hexdump -v -n 6 -s "$2" -e '5/1 "%02x:" 1/1 "%02x"' "$1"
+}
+
+mac_to_bytes() {
+	local octet IFS=:
+	for octet in $1; do
+		printf '%b' "\\$(printf '%03o' "$((0x$octet))")" || return 1
+	done
+}
+
+show_macs() {
+	local mtd="$1" dev="$2"
+	local lan wan wifi
+	lan=$(read_mac "$dev" "$ETH_OFFSET")
+	wan=$(read_mac "$dev" "$WAN_OFFSET")
+	wifi=$(read_mac "$dev" "$WIFI_OFFSET")
+	echo "Factory (mtd$mtd):"
+	echo "  LAN  (0x3fff4): $lan"
+	echo "  WAN  (0x3fffa): $wan"
+	echo "  Wi-Fi base (0x0004): $wifi"
+	echo "Current:"
+	echo "  br-lan: $(ip -o link show br-lan 2>/dev/null | grep -o 'ether [0-9a-f:]*' | cut -d' ' -f2)"
+	echo "  wan:    $(ip -o link show wan 2>/dev/null | grep -o 'ether [0-9a-f:]*' | cut -d' ' -f2)"
+	echo "  2.4G/5G MAC 由 Wi-Fi base 推导"
+}
+
+set_mac() {
+	local want="$1"
+	local mtd dev flags size backup tmp lan wan wifi old
+
+	# 模式门禁：用户模式下 MAC 只读，仅产测模式（mode test）放行
+	[ -e "$MODE_FLAG" ] || fail "用户模式禁止写入 MAC；产测请先执行：factory-tool mode test"
+	want=$(printf '%s' "$want" | tr 'A-F' 'a-f')
+	valid_mac "$want" || fail "非法单播 MAC 地址：$1"
+
+	[ "$(id -u)" = 0 ] || fail "需要 root 权限"
+
+	mtd=$(find_factory) || fail "未找到 Factory MTD 分区"
+	index=${mtd%% *}
+	dev=${mtd#* }
+
+	# LAN/WAN/WiFi 三块地址必须连续合法：wan=want+1, wifi=want+2
+	lan=$want
+	wan=$(macaddr_add "$want" 1)
+	wifi=$(macaddr_add "$want" 2)
+	valid_mac "$wan" && valid_mac "$wifi" || fail "派生的 WAN/Wi-Fi MAC 非法"
+
+	# 确认分区可写：NOR 分区检查 MTD_WRITEABLE 位；NAND 分区 flags 恒 0x0，跳过该检查
+	type=$(cat "/sys/class/mtd/mtd$index/type") || fail "无法读取 MTD type"
+	case "$type" in
+		nor)
+			flags=$(cat "/sys/class/mtd/mtd$index/flags")
+			case "$flags" in 0x*) ;; *) fail "MTD flags 异常：$flags" ;; esac
+			[ $((flags & 0x400)) -ne 0 ] || fail "Factory 分区只读（MTD_WRITEABLE 未置位）" ;;
+	esac
+
+	# 备份 + 待写映像
+	mkdir -p /var/lock/factory-tool
+	exec 9>/var/lock/factory-tool/.lock
+	flock -x 9
+
+	backup="/tmp/factory-backup.bin"
+	dd if="$dev" of="$backup" 2>/dev/null || fail "备份 Factory 分区失败"
+	size=$(ls -l "$backup" | awk '{print $5}')
+
+	old=$(read_mac "$dev" "$ETH_OFFSET")
+	[ "$old" != "$lan" ] || fail "LAN MAC 已经是 $lan，无需修改"
+
+	[ -z "$(uci -q changes network)" ] || fail "存在未提交的 network 配置变更，请先 commit 或 revert"
+
+	tmp="/tmp/factory-new.bin"
+	cp "$backup" "$tmp"
+	# flash 写入前必须整块擦除：采用 mtd write 全分区重写方式
+	printf '%s' "$(mac_to_bytes "$lan")" | dd of="$tmp" bs=1 seek="$ETH_OFFSET" conv=notrunc 2>/dev/null || fail "写入 LAN MAC 失败"
+	printf '%s' "$(mac_to_bytes "$wan")" | dd of="$tmp" bs=1 seek="$WAN_OFFSET" conv=notrunc 2>/dev/null || fail "写入 WAN MAC 失败"
+	printf '%s' "$(mac_to_bytes "$wifi")" | dd of="$tmp" bs=1 seek="$WIFI_OFFSET" conv=notrunc 2>/dev/null || fail "写入 Wi-Fi MAC 失败"
+
+	# 校验待写映像
+	[ "$(hexdump -v -n 6 -s "$ETH_OFFSET" -e '5/1 "%02x:" 1/1 "%02x"' "$tmp")" = "$lan" ] || fail "映像校验失败（LAN）"
+	[ "$(hexdump -v -n 6 -s "$WAN_OFFSET" -e '5/1 "%02x:" 1/1 "%02x"' "$tmp")" = "$wan" ] || fail "映像校验失败（WAN）"
+	[ "$(hexdump -v -n 6 -s "$WIFI_OFFSET" -e '5/1 "%02x:" 1/1 "%02x"' "$tmp")" = "$wifi" ] || fail "映像校验失败（Wi-Fi）"
+
+	# 与备份比对：除三处 MAC 偏移外其余字节必须完全一致
+	# 允许差异区间（十进制）：LAN 262132-262137，WAN 262138-262143，Wi-Fi 4-9
+	bad=$(cmp -l "$backup" "$tmp" | awk '{o=$1-1;
+		if ((o>=262132 && o<=262143) || (o>=4 && o<=9)) next; print o}' | head -1)
+	[ -z "$bad" ] || fail "映像在偏移 0x$(printf '%x' "$bad") 处有意外差异"
+
+	# 写回 Factory 分区（mtd write 自动做 erase+write）
+	echo "备份已存于 $backup（写入成功后可转移保存）"
+	mtd write "$tmp" Factory >/dev/null 2>&1 || fail "写入 Factory 分区失败"
+
+	# 回读校验
+	new=$(read_mac "$dev" "$ETH_OFFSET")
+	[ "$new" = "$lan" ] || fail "回读校验失败：期望 $lan 实际 $new"
+
+	echo "OK. Factory 分区已更新："
+	echo "  LAN: $lan  WAN: $wan  Wi-Fi base: $wifi"
+	echo "请重启路由器使新 MAC 生效（reboot）。"
+}
+
+case "$1" in
+	mac)
+		case "$2" in
+			get)
+				mtd=$(find_factory) || fail "未找到 Factory MTD 分区"
+				show_macs "${mtd%% *}" "${mtd#* }" ;;
+			set)
+				[ -n "$3" ] || usage
+				set_mac "$3" ;;
+			*) usage ;;
+		esac ;;
+	mode)
+		mode_set "$2" ;;
+	*) usage ;;
+esac

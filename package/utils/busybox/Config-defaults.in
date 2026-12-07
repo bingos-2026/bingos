@@ -2579,7 +2579,7 @@ config BUSYBOX_DEFAULT_UDPSVD
 	default n
 config BUSYBOX_DEFAULT_TELNET
 	bool
-	default n
+	default y	# 20261207：WR1811KJ 集成 telnet 客户端（用户模式默认保留 busybox telnet）
 config BUSYBOX_DEFAULT_FEATURE_TELNET_TTYPE
 	bool
 	default n

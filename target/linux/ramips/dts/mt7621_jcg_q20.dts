@@ -81,7 +81,7 @@
 		partition@100000 {
 			label = "Factory";
 			reg = <0x100000 0x80000>;
-			read-only;
+			/* 20261207 r85：去掉 read-only——factory-mac-tool 需要写 MAC（备份/校验链路见 /sbin/factory-mac-tool） */
 
 			nvmem-layout {
 				compatible = "fixed-layout";
