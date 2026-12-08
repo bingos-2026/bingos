@@ -20,6 +20,10 @@ BingOS is a consumer router firmware deeply customized from OpenWrt (ImmortalWrt
 
 ## 界面截图
 
+功能导航总览：
+
+![BingOS 功能导航](docs/nav-map.png)
+
 全部 51 张页面截图见 [docs/screenshots/](docs/screenshots/)。
 
 | 总览 | 设备 | Wi-Fi |
