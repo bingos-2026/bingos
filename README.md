@@ -1,93 +1,52 @@
-<img src="https://avatars.githubusercontent.com/u/53193414?s=200&v=4" alt="logo" width="200" height="200" align="right">
+# BingOS · 让 OpenWrt 更易用！ / OpenWrt Made Simple!
 
-# Project ImmortalWrt
+BingOS 是基于 OpenWrt（ImmortalWrt 24.10 / immortalwrt-mt798x 上游）深度定制的家用路由器固件，围绕 **简化交互、双语界面、开箱即用** 做了大量整机关联改造。英文说明见 [README.en.md](README.en.md)。
 
-ImmortalWrt is a fork of [OpenWrt](https://openwrt.org), with more packages ported, more devices supported, default optimized profiles and localization modifications for mainland China users.<br/>
-Compared to upstream, we allow to use (non-upstreamable) modifications/hacks to provide better feature/performance/support.
+BingOS is a consumer router firmware deeply customized from OpenWrt (ImmortalWrt 24.10 / immortalwrt-mt798x upstream). See [README.en.md](README.en.md) for the English guide.
 
-Default login address: http://192.168.1.1 or http://immortalwrt.lan, username: __root__, password: _none_.
+## 特性
 
-## Download
-Built firmware images are available for many architectures and come with a package selection to be used as WiFi home router. To quickly find a factory image usable to migrate from a vendor stock firmware to ImmortalWrt, try the *Firmware Selector*.
+- **BingOS 主题（luci-theme-bingo）**：蓝紫主题色、登录页、点阵 Banner、图标体系（方形 B favicon + 横版组合标）、全站页脚品牌化。
+- **界面精简与主题化**：总览页网口卡（插口式瓦片 + LED/速率指示）、系统状态页简化版、工作模式、诊断页、路由表、VPN 等页面逐一定制。
+- **中英双语**：菜单/页面标题按界面语言翻译，11 个视图硬编码文案全面双语化，支持语言切换。
+- **用户管理增强**：在线用户/无线用户表格化并合并实时上下行速率、静态 IP 绑定与修改模式、设备黑名单（仅断外网）、DHCP 租约说明。
+- **VPN 一页通**：WireGuard / PPTP / L2TP / OpenVPN（.ovpn 上传）统一入口，含保活看门狗、状态回显、连接锁定。
+- **Tailscale 管理页**：服务开关、连接状态、出口节点、广告路由、DNS、授权链接，未安装时自动隐藏。
+- **网络细节**：中继劫持域名 `bingos.setup`（fw4 重定向 53 端口 + dnsmasq 按入接口应答）、MAC 克隆、网址过滤修复、硬件/软件快速转发切换提示。
+- **出包体系**：`scripts/bingo-pack.sh` 出包脚本，固件命名 `BingOS_WR_V<yyyyMMddHHmm>`，os-release 源头版本管理。
+- **产测工具（factory-tool）**：双模式 MAC 读写 + test/user 模式门禁 + 集成 telnet/sftp（/tmp 标志重启回 user 模式）。
 
-- [ImmortalWrt Firmware Selector](https://firmware-selector.immortalwrt.org/)
+## 支持设备
 
-If your device is supported, please follow the **Info** link to see install instructions or consult the support resources listed below.
+| 设备 | 平台 | 说明 |
+|---|---|---|
+| WR1811KJ (JCG Q20) | MT7621 / AX1800 | 当前主线分支 `wr1811kj-2410.6` |
 
-## Development
-To build your own firmware you need a GNU/Linux, BSD or macOS system (case sensitive filesystem required). Cygwin is unsupported because of the lack of a case sensitive file system.<br/>
+## 构建
 
-  ### Requirements
-  To build with this project, Debian 11 is preferred. And you need use the CPU based on AMD64 architecture, with at least 4GB RAM and 25 GB available disk space. Make sure the __Internet__ is accessible.
+```bash
+# 1. 安装依赖（Debian/Ubuntu 为例）
+sudo apt install build-essential clang flex bison g++ gawk gcc gettext git \
+  libncurses-dev libssl-dev python3 python3-pip rsync unzip zlib1g-dev file wget
 
-  The following tools are needed to compile ImmortalWrt, the package names vary between distributions.
+# 2. 更新与安装 feeds
+./scripts/feeds update -a
+./scripts/feeds install -a
 
-  - Here is an example for Debian/Ubuntu users:<br/>
-    - Method 1:
-      <details>
-        <summary>Setup dependencies via APT</summary>
+# 3. 选择设备并编译
+#    新增自定义包请用 `echo CONFIG_PACKAGE_xxx=m` 后执行 make defconfig
+make defconfig
+make -j$(nproc)
+```
 
-        ```bash
-        sudo apt update -y
-        sudo apt full-upgrade -y
-        sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-          bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
-          g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
-          libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
-          libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
-          ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
-          python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
-          upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
-        ```
-      </details>
-    - Method 2:
-      ```bash
-      sudo bash -c 'bash <(curl -s https://build-scripts.immortalwrt.org/init_build_environment.sh)'
-      ```
+> 注意：本仓库每产品一个分支（当前 `wr1811kj-2410.6`）；`make` 不可并发修改同一 build_dir；改 base-files 后需重编。完整依赖清单参见 [README.ImmortalWrt.md](README.ImmortalWrt.md)。
 
-  Note:
-  - Do everything as an unprivileged user, not root, without sudo.
-  - Using CPUs based on other architectures should be fine to compile ImmortalWrt, but more hacks are needed - No warranty at all.
-  - You must __not__ have spaces or non-ascii characters in PATH or in the work folders on the drive.
-  - If you're using Windows Subsystem for Linux (or WSL), removing Windows folders from PATH is required, please see [Build system setup WSL](https://openwrt.org/docs/guide-developer/build-system/wsl) documentation.
-  - Using macOS as the host build OS is __not__ recommended. No warranty at all. You can get tips from [Build system setup macOS](https://openwrt.org/docs/guide-developer/build-system/buildroot.exigence.macosx) documentation.
-  - For more details, please see [Build system setup](https://openwrt.org/docs/guide-developer/build-system/install-buildsystem) documentation.
+## 许可证
 
-  ### Quickstart
-  1. Run `git clone -b <branch> --single-branch --filter=blob:none https://github.com/immortalwrt/immortalwrt` to clone the source code.
-  2. Run `cd immortalwrt` to enter source directory.
-  3. Run `./scripts/feeds update -a` to obtain all the latest package definitions defined in feeds.conf / feeds.conf.default
-  4. Run `./scripts/feeds install -a` to install symlinks for all obtained packages into package/feeds/
-  5. Run `make menuconfig` to select your preferred configuration for the toolchain, target system & firmware packages.
-  6. Run `make` to build your firmware. This will download all sources, build the cross-compile toolchain and then cross-compile the GNU/Linux kernel & all chosen applications for your target system.
+继承上游各组件的许可证（GPL-2.0 及各软件包自身的许可证），详见各目录下的 LICENSE 文件。
 
-  ### Related Repositories
-  The main repository uses multiple sub-repositories to manage packages of different categories. All packages are installed via the OpenWrt package manager called opkg. If you're looking to develop the web interface or port packages to ImmortalWrt, please find the fitting repository below.
-  - [LuCI Web Interface](https://github.com/immortalwrt/luci): Modern and modular interface to control the device via a web browser.
-  - [ImmortalWrt Packages](https://github.com/immortalwrt/packages): Community repository of ported packages.
-  - [OpenWrt Routing](https://github.com/openwrt/routing): Packages specifically focused on (mesh) routing.
-  - [OpenWrt Video](https://github.com/openwrt/video): Packages specifically focused on display servers and clients (Xorg and Wayland).
+## 致谢
 
-## Support Information
-For a list of supported devices see the [OpenWrt Hardware Database](https://openwrt.org/supported_devices)
-  ### Documentation
-  - [Quick Start Guide](https://openwrt.org/docs/guide-quick-start/start)
-  - [User Guide](https://openwrt.org/docs/guide-user/start)
-  - [Developer Documentation](https://openwrt.org/docs/guide-developer/start)
-  - [Technical Reference](https://openwrt.org/docs/techref/start)
-
-  ### Support Community
-  - Support Chat: group [@ctcgfw_openwrt_discuss](https://t.me/ctcgfw_openwrt_discuss) on [Telegram](https://telegram.org/).
-  - Support Chat: group [#immortalwrt](https://matrix.to/#/#immortalwrt:matrix.org) on [Matrix](https://matrix.org/).
-
-## License
-ImmortalWrt is licensed under [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html).
-
-## Acknowledgements
-<table>
-  <tr>
-    <td><a href="https://dlercloud.com/"><img src="https://user-images.githubusercontent.com/22235437/111103249-f9ec6e00-8588-11eb-9bfc-67cc55574555.png" width="183" height="52" border="0" alt="Dler Cloud"></a></td>
-    <td><a href="https://www.jetbrains.com/"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jb_square.png" width="120" height="120" border="0" alt="JetBrains Black Box Logo logo"></a></td>
-    <td><a href="https://sourceforge.net/"><img src="https://sourceforge.net/sflogo.php?type=17&group_id=3663829" alt="SourceForge" width=200></a></td>
-  </tr>
-</table>
+- [ImmortalWrt](https://github.com/immortalwrt/immortalwrt)
+- [padavanonly/immortalwrt-mt798x](https://github.com/padavanonly/immortalwrt-mt798x)
+- [OpenWrt](https://openwrt.org) 及所有上游开源项目
