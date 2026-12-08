@@ -1,5 +1,7 @@
 # BingOS · 让 OpenWrt 更易用！ / OpenWrt Made Simple!
 
+![BingOS 总览页](docs/screenshot-home.png)
+
 BingOS 是基于 OpenWrt（ImmortalWrt 24.10 / immortalwrt-mt798x 上游）深度定制的家用路由器固件，围绕 **简化交互、双语界面、开箱即用** 做了大量整机关联改造。英文说明见 [README.en.md](README.en.md)。
 
 BingOS is a consumer router firmware deeply customized from OpenWrt (ImmortalWrt 24.10 / immortalwrt-mt798x upstream). See [README.en.md](README.en.md) for the English guide.
