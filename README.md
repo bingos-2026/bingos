@@ -18,6 +18,16 @@ BingOS is a consumer router firmware deeply customized from OpenWrt (ImmortalWrt
 - **出包体系**：`scripts/bingo-pack.sh` 出包脚本，固件命名 `BingOS_WR_V<yyyyMMddHHmm>`，os-release 源头版本管理。
 - **产测工具（factory-tool）**：双模式 MAC 读写 + test/user 模式门禁 + 集成 telnet/sftp（/tmp 标志重启回 user 模式）。
 
+## 界面截图
+
+全部 51 张页面截图见 [docs/screenshots/](docs/screenshots/)。
+
+| 总览 | 设备 | Wi-Fi |
+|---|---|---|
+| ![总览](docs/screenshot-home.png) | ![在线用户](docs/screenshots/devices-online.png) | ![Wi-Fi](docs/screenshots/wifi-wifi.png) |
+| **网络 · VPN** | **安全 · 黑名单** | **系统 · 实时负载** |
+| ![VPN](docs/screenshots/network-vpn.png) | ![黑名单](docs/screenshots/security-secmgmt.png) | ![负载](docs/screenshots/realtime-load.png) |
+
 ## 支持设备
 
 | 设备 | 平台 | 说明 |
