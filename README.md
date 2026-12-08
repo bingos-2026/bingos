@@ -49,4 +49,5 @@ make -j$(nproc)
 
 - [ImmortalWrt](https://github.com/immortalwrt/immortalwrt)
 - [padavanonly/immortalwrt-mt798x](https://github.com/padavanonly/immortalwrt-mt798x)
+- [luci-theme-7dollar](https://github.com/itsmaiGe/luci-theme-7dollar)（luci-theme-bingo 的基底主题）
 - [OpenWrt](https://openwrt.org) 及所有上游开源项目

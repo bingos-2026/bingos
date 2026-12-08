@@ -47,4 +47,5 @@ Inherits the licenses of upstream components (GPL-2.0 and each package's own lic
 
 - [ImmortalWrt](https://github.com/immortalwrt/immortalwrt)
 - [padavanonly/immortalwrt-mt798x](https://github.com/padavanonly/immortalwrt-mt798x)
+- [luci-theme-7dollar](https://github.com/itsmaiGe/luci-theme-7dollar) (base theme of luci-theme-bingo)
 - [OpenWrt](https://openwrt.org) and all upstream open-source projects
