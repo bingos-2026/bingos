@@ -63,13 +63,13 @@ if [ "$MODE" != "--pack-only" ]; then
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 fi
 
-# 5) 镜像改名拷贝
+# 5) 镜像改名拷贝（20261212 用户定案：只出 WR1811KJ/jcg_q20，不打包 IS503）
 OUT=$TOPD/bin/targets/ramips/mt7621
 if [ -d "$OUT" ] && [ "$MODE" != "--no-build" ]; then
     DEST=$TOPD/bin/targets/ramips/mt7621/bingos
     mkdir -p "$DEST"
-    for f in "$OUT"/immortalwrt-ramips-mt7621-*-squashfs-factory.bin \
-             "$OUT"/immortalwrt-ramips-mt7621-*-squashfs-sysupgrade.bin; do
+    for f in "$OUT"/immortalwrt-ramips-mt7621-jcg_q20-squashfs-factory.bin \
+             "$OUT"/immortalwrt-ramips-mt7621-jcg_q20-squashfs-sysupgrade.bin; do
         [ -e "$f" ] || continue
         dev=$(basename "$f" | sed -e 's/^immortalwrt-ramips-mt7621-//' \
              -e 's/-squashfs-factory\.bin$//' -e 's/-squashfs-sysupgrade\.bin$//')
