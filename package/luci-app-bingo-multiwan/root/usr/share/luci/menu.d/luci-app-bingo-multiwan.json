@@ -1,0 +1,23 @@
+{
+ "admin/bingo/multiwan": {
+  "title": "Multi-WAN",
+  "order": 6,
+  "action": {
+   "type": "view",
+   "path": "bingo/multiwan"
+  },
+  "depends": {
+   "acl": [
+    "luci-theme-bingo",
+    "luci-app-bingo-multiwan"
+   ],
+   "uci": {
+    "luci": {
+     "main": {
+      "mediaurlbase": "/luci-static/bingo"
+     }
+    }
+   }
+  }
+ }
+}

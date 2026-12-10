@@ -16,7 +16,17 @@ set -e
 TOPD=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOPD"
 
-MODE=$1
+# 参数：<mode> [dev] 或 <dev> —— dev=机型（jcg_q20 | tenhot_wr3000k-v2）；--pack-only 时 dev 为第 3 参
+case "$1" in
+    jcg_q20|tenhot_wr3000k-v2) MODE=""; DEV="$1" ;;
+    *) MODE="$1"; if [ "$MODE" = "--pack-only" ]; then DEV="$3"; else DEV="$2"; fi ;;
+esac
+DEV=${DEV:-jcg_q20}
+case "$DEV" in
+    jcg_q20)            TGTDIR=ramips/mt7621;   IMGS="immortalwrt-ramips-mt7621-$DEV-squashfs-factory.bin immortalwrt-ramips-mt7621-$DEV-squashfs-sysupgrade.bin" ;;
+    tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="immortalwrt-mediatek-filogic-$DEV-squashfs-sysupgrade.bin immortalwrt-mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
+    *) echo "未知机型: $DEV"; exit 1 ;;
+esac
 STAMP_FILE="$TOPD/.bingo-pack-stamp"
 
 # 时间戳：三步共用一个，保证页面版本 == 镜像名
@@ -44,6 +54,11 @@ if [ "$MODE" != "--pack-only" ]; then
     # 1d) 主题打包版本 Bingo_V<yyyyMMddHHMM> 注入 common.js（总览页「主题版本」行）
     sed -i "s#^const BUILD = 'Bingo_V0';#const BUILD = 'Bingo_V$T';#" \
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
+    # 1e) 主题展示版本 THEME_VER 同步 PKG_RELEASE（根治 r115 硬编码历次 bump 脱链；
+    #     luci.mk 自带 Build/Compile 会覆盖 Makefile 内注入，故在这里做）
+    _REL=$(sed -n 's/^PKG_RELEASE:=//p' package/luci-theme-bingo/Makefile)
+    sed -i "s#const THEME_VER = 'Bingo-V[^']*';#const THEME_VER = 'Bingo-V1.0.21-r$_REL';#" \
+        package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 
     # 2) 强制重编 base-files（clean compile；勿 rm build_dir root.*）
     echo "==> 重编 base-files"
@@ -64,18 +79,17 @@ if [ "$MODE" != "--pack-only" ]; then
 fi
 
 # 5) 镜像改名拷贝（20261212 用户定案：只出 WR1811KJ/jcg_q20，不打包 IS503）
-OUT=$TOPD/bin/targets/ramips/mt7621
+OUT=$TOPD/bin/targets/$TGTDIR
 if [ -d "$OUT" ] && [ "$MODE" != "--no-build" ]; then
-    DEST=$TOPD/bin/targets/ramips/mt7621/bingos
+    DEST=$TOPD/bin/targets/$TGTDIR/bingos
     mkdir -p "$DEST"
-    for f in "$OUT"/immortalwrt-ramips-mt7621-jcg_q20-squashfs-factory.bin \
-             "$OUT"/immortalwrt-ramips-mt7621-jcg_q20-squashfs-sysupgrade.bin; do
+    for f in $IMGS; do
+        f="$OUT/$(basename "$f")"
         [ -e "$f" ] || continue
-        dev=$(basename "$f" | sed -e 's/^immortalwrt-ramips-mt7621-//' \
-             -e 's/-squashfs-factory\.bin$//' -e 's/-squashfs-sysupgrade\.bin$//')
-        kind=$(echo "$f" | grep -q factory && echo factory || echo sysupgrade)
-        cp -f "$f" "$DEST/BingOS_WR_V$T-$dev-$kind.bin"
-        echo "    $DEST/BingOS_WR_V$T-$dev-$kind.bin"
+        base=$(basename "$f")
+        kind=$(echo "$base" | grep -q factory && echo factory || { echo "$base" | grep -q initramfs && echo initramfs || echo sysupgrade; })
+        cp -f "$f" "$DEST/BingOS_WR_V$T-$DEV-$kind.bin"
+        echo "    $DEST/BingOS_WR_V$T-$DEV-$kind.bin"
     done
 fi
 echo "==> 完成"
