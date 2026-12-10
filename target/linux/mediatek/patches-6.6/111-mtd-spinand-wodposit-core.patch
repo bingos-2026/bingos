@@ -1,0 +1,167 @@
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -12,6 +12,7 @@
+ #include <linux/device.h>
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
++#include <linux/mtd/rawnand.h>
+ #include <linux/module.h>
+ #include <linux/mtd/spinand.h>
+ #include <linux/of.h>
+@@ -1237,6 +1238,7 @@
+ 	&skyhigh_spinand_manufacturer,
+ 	&toshiba_spinand_manufacturer,
+ 	&winbond_spinand_manufacturer,
++	&wodposit_spinand_manufacturer,
+ 	&xtx_spinand_manufacturer,
+ };
+ 
+@@ -1296,6 +1298,123 @@
+ 	return ret;
+ }
+ 
++
++
++static int spinand_onfi_read_page(struct spinand_device *spinand,
++				  unsigned int page, unsigned int offset,
++				  unsigned int len, void *buf)
++{
++	struct spi_mem_op op_load_page = SPINAND_PAGE_READ_OP(page);
++	struct spi_mem_op op_read_from_cache =
++		SPINAND_PAGE_READ_FROM_CACHE_OP(false, offset, 1, buf, len);
++	u8 status;
++	int ret;
++
++	ret = spi_mem_exec_op(spinand->spimem, &op_load_page);
++	if (ret)
++		return ret;
++
++	ret = spinand_wait(spinand,
++			   SPINAND_READ_INITIAL_DELAY_US,
++			   SPINAND_READ_POLL_DELAY_US,
++			   &status);
++	if (ret < 0)
++		return ret;
++
++	ret = spi_mem_exec_op(spinand->spimem, &op_read_from_cache);
++	if (ret)
++		return ret;
++
++	return 0;
++}
++
++static int spinand_onfi_read_otp_page(struct spinand_device *spinand,
++				      unsigned int page, unsigned int offset,
++				      unsigned int len, void *buf)
++{
++	int ret, ret2;
++	u8 cfg;
++
++	ret = spinand_read_reg_op(spinand, REG_CFG, &cfg);
++	if (ret)
++		return ret;
++
++	ret = spinand_write_reg_op(spinand, REG_CFG, cfg | CFG_OTP_ENABLE);
++	if (ret)
++		goto err;
++
++	ret = spinand_onfi_read_page(spinand, page, offset, len, buf);
++
++err:
++	ret2 = spinand_write_reg_op(spinand, REG_CFG, cfg);
++	return ret ?: ret2;
++}
++
++/* copy from drivers/mtd/nand/raw/nand_base.c */
++static u16 onfi_crc16(u16 crc, u8 const *p, size_t len)
++{
++	int i;
++	while (len--) {
++		crc ^= *p++ << 8;
++		for (i = 0; i < 8; i++)
++			crc = (crc << 1) ^ ((crc & 0x8000) ? 0x8005 : 0);
++	}
++	return crc;
++}
++
++#define ONFI_COPIES_NUM		3
++
++static int spinand_onfi_detect(struct spinand_device *spinand)
++{
++	unsigned int pages[] = { 0x0, 0x1, 0x4, };
++	struct nand_onfi_params *p = NULL, *pbuf;
++	int ret, i, j;
++	u16 crc;
++
++	pbuf = kzalloc((sizeof(*pbuf) * ONFI_COPIES_NUM), GFP_KERNEL);
++	if (!pbuf)
++		return -ENOMEM;
++
++	for (i = 0; i < ARRAY_SIZE(pages); i++) {
++		ret = spinand_onfi_read_otp_page(spinand, pages[i], 0,
++						 sizeof(*pbuf) * ONFI_COPIES_NUM,
++						 pbuf);
++		if (ret)
++			continue;
++
++		for (j = 0; j < ONFI_COPIES_NUM; j++) {
++			if (strncmp(pbuf[j].sig, "ONFI", 4))
++				continue;
++
++			crc = onfi_crc16(ONFI_CRC_BASE, (u8 *)&pbuf[j],
++					 (sizeof(pbuf[j]) - sizeof(pbuf[j].crc)));
++			if (crc == le16_to_cpu(pbuf[j].crc)) {
++				p = &pbuf[j];
++				goto found;
++			}
++		}
++	}
++
++	ret = -ENOTSUPP;
++	goto err_free_pbuf;
++
++found:
++	if (!strncmp((char *)p->manufacturer, "Wooposit", 8)) {
++		if (!strncmp(p->model, "SGM7000I-S24W1GH", 16) ||
++		    !strncmp(p->model, "SGM7000I-S24W2GH", 16) ||
++		    !strncmp(p->model, "SGM7000I-S24W4GH", 16)) {
++			/* Wodposit WPS3NS01W */
++			memcpy(spinand->id.data, ((u8[]){ 0xa5, 0xa0, 0x81 }), 3);
++			ret = spinand_manufacturer_match(spinand, SPINAND_READID_METHOD_OPCODE_DUMMY);
++			goto err_free_pbuf;
++		}
++	}
++
++	ret = -EOPNOTSUPP;
++err_free_pbuf:
++	kfree(pbuf);
++	return ret;
++}
+ static int spinand_manufacturer_init(struct spinand_device *spinand)
+ {
+ 	int ret;
+@@ -1446,13 +1565,19 @@
+ 	if (ret)
+ 		return ret;
+ 
++	ret = spinand_onfi_detect(spinand);
++	if (!ret)
++		goto found;
++
+ 	ret = spinand_id_detect(spinand);
+-	if (ret) {
+-		dev_err(dev, "unknown raw ID %*phN\n", SPINAND_MAX_ID_LEN,
+-			spinand->id.data);
+-		return ret;
+-	}
++	if (!ret)
++		goto found;
++
++	dev_err(dev, "unknown raw ID %*phN\n", SPINAND_MAX_ID_LEN,
++		spinand->id.data);
++	return -ENOTSUPP;
+ 
++found:
+ 	if (nand->memorg.ntargets > 1 && !spinand->select_target) {
+ 		dev_err(dev,
+ 			"SPI NANDs with more than one die must implement ->select_target()\n");
