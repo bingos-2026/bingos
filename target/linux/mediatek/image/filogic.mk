@@ -110,10 +110,10 @@ define Build/cetron-header
 endef
 
 # WR3000K_V2：128M SPI-NAND 单 ubi（113152k）布局，sysupgrade.tar 口径
-define Device/tenbay_wr3000k-v2
-  DEVICE_VENDOR := Tenbay
+define Device/tenhot_wr3000k-v2
+  DEVICE_VENDOR := Tenhot
   DEVICE_MODEL := WR3000K_V2
-  DEVICE_DTS := mt7981b-tenbay-wr3000k-v2
+  DEVICE_DTS := mt7981b-tenhot-wr3000k-v2
   DEVICE_DTS_DIR := ../dts
   DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
   UBINIZE_OPTS := -E 5
@@ -125,7 +125,7 @@ define Device/tenbay_wr3000k-v2
   KERNEL := kernel-bin | lzma | \
 	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
 endef
-TARGET_DEVICES += tenbay_wr3000k-v2
+TARGET_DEVICES += tenhot_wr3000k-v2
 
 define Device/abt_asr3000
   DEVICE_VENDOR := ABT

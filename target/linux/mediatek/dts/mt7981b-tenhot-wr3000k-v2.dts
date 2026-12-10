@@ -1,17 +1,3 @@
-// SPDX-License-Identifier: (GPL-2.0 OR MIT)
-//
-// Tenbay WR3000K_V2 - MT7981B + MT7976 + MT7531AE, 128M SPI-NAND (NMBM)
-// 基于 WR3000K DTS 调整（20261210 用户定稿）：
-//   ① 分区改为单 ubi 布局：bl2/u-boot-env/factory/fip 与原机一致，
-//      ubi = 113152k（0x580000 起，0x6E60000），尾部 12288 KiB 留给 NMBM
-//      映射表/重映射块（bmt-max-reserved-blocks=64 对应保留）；
-//      原双分区方案（ubi1 48M A/B、Product、Custom）取消。
-//   ② 型号改为 WR3000K_V2（compatible 同步改为 tenbay,wr3000k-v2）。
-//
-// 引脚映射 (gpiochip0 base=512, ngpio=57)：
-//   DTS <&pio N> = pinctrl 相对编号, 硬件 GPIO = 512 + N
-//   例: <&pio 0> → 硬件 GPIO 512 (WPS), <&pio 1> → 硬件 GPIO 513 (Reset)
-
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
@@ -19,8 +5,8 @@
 #include "mt7981.dtsi"
 
 / {
-	model = "Tenbay WR3000K_V2";
-	compatible = "tenbay,wr3000k-v2", "mediatek,mt7981";
+	model = "WR3000K_V2";
+	compatible = "tenhot,wr3000k-v2", "mediatek,mt7981";
 
 	aliases {
 		serial0 = &uart0;
