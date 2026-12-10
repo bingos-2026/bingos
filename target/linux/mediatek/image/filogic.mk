@@ -109,6 +109,24 @@ define Build/cetron-header
 	rm $@.tmp
 endef
 
+# WR3000K_V2：128M SPI-NAND 单 ubi（113152k）布局，sysupgrade.tar 口径
+define Device/tenbay_wr3000k-v2
+  DEVICE_VENDOR := Tenbay
+  DEVICE_MODEL := WR3000K_V2
+  DEVICE_DTS := mt7981b-tenbay-wr3000k-v2
+  DEVICE_DTS_DIR := ../dts
+  DEVICE_PACKAGES := kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
+  UBINIZE_OPTS := -E 5
+  BLOCKSIZE := 128k
+  PAGESIZE := 2048
+  KERNEL_IN_UBI := 1
+  IMAGES := sysupgrade.bin
+  IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
+  KERNEL := kernel-bin | lzma | \
+	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+endef
+TARGET_DEVICES += tenbay_wr3000k-v2
+
 define Device/abt_asr3000
   DEVICE_VENDOR := ABT
   DEVICE_MODEL := ASR3000
