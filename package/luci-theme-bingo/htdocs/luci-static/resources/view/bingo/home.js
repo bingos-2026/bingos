@@ -80,6 +80,8 @@ return view.extend({
 	/* 活动上行选择：有线优先（有线口有物理链路且在线），有线不通才用中继；单一上行视图 */
 	activeUp(up) {
 		const w = up && up.wan, r = (up && up.relay) || {};
+		/* 实际默认路由优先：中继为主用时即便 wan 口有线也显示无线拓扑（兜底链路不再抢主卡） */
+		if (up && up.active == 'relay' && r.up) return 'relay';
 		if (w && w.up && w.wired) return 'wan';
 		if (r.up) return 'relay';
 		return null;

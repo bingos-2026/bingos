@@ -875,7 +875,9 @@ function uplinks() {
 				};
 			}
 
-			return { wan: w, relay: relay };
+			/* 主用上行标记：内核默认路由落在 relay.device（如 WISP 的 apcli0）时中继为主用，
+			 * 否则维持有线优先（20261211 用户报障：wan 口插线时总览误显有线，实际走 2G 万能中继） */
+			return { wan: w, relay: relay, active: (def && relay.up && relay.device && def.dev == relay.device) ? 'relay' : 'wan' };
 		};
 
 		/* 信号/连接态：STA 接口的关联列表（iwinfo assoclist）。桥接 lan / 绑 wan 的 STA 没有独立
