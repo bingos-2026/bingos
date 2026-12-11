@@ -68,7 +68,7 @@ return view.extend({
 				/* board.json 结构：network.lan.ports=[lan1..] 数组 + network.wan.ports=['wan'] */
 				this._physPorts = ((bn.lan || {}).ports || []).concat((bn.wan && bn.wan.ports) || ['wan']);  /* board.json 的 wan 段无 ports 字段，兜底 'wan' */
 			} catch (e) { this._physPorts = null; }
-			return L.resolveDefault(uci.load(['network', 'wireless', 'dhcp', 'bingo', 'firewall']), null).then(() => {
+			return L.resolveDefault((function(){ try { uci.unload('wireless'); } catch (e) {} return uci.load(['network', 'wireless', 'dhcp', 'bingo', 'firewall']); })(), null).then(() => {
 			migrateSta();
 			/* 频段映射走 ubus（uci 缓存竞态不可靠，与 mode.js M8 同口径） */
 			return L.resolveDefault(td.wifiInfo(), null).then(wifi => {
@@ -452,9 +452,10 @@ return view.extend({
 			if (!ssid) { td.toast(T('请扫描选择或手动填写上级 Wi-Fi 名称', 'Pick or enter the upstream SSID')); return; }
 		}
 
-		return L.resolveDefault(uci.load(['network', 'wireless', 'dhcp', 'bingo', 'firewall']), null).then(() => {
-			const rd = radios();
-			if (!rd['2g'] || !rd['5g']) { td.toast(T('无线频段缺失，无法配置中继')); return; }
+		return L.resolveDefault((function(){ try { uci.unload('wireless'); } catch (e) {} return uci.load(['network', 'wireless', 'dhcp', 'bingo', 'firewall']); })(), null).then(() => {
+			/* radio 存在性用 load 时 ubus 提取的 _br（uci 缓存竞态下 radios() 会读空误判，20261211 M9 回归根因） */
+			const rd = this._br;
+			if (!rd || !rd.g2 || !rd.g5) { td.toast(T('无线频段缺失，无法配置中继')); return; }
 
 			/* STA 具名段（与 mode.js 共用 mode_sta） */
 			const staWrite = (network) => {

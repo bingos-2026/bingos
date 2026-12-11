@@ -83,8 +83,9 @@ return view.extend({
 			Object.keys(radios).forEach(rn => {
 				((radios[rn] || {}).interfaces || []).forEach(i => {
 					const c = (i && i.config) || {};
-					if (c.mode == 'sta' && !c.disabled)
-						stas.push({ '.name': i.section, device: rn, mode: 'sta', network: Array.isArray(c.network) ? c.network : String(c.network || '').split(' '), ssid: c.ssid, wds: c.wds, disabled: c.disabled });
+					/* 4 模式配置隔离（20261211 用户定案）：停用的段也要回显——切模式卡时展示各模式自己的已保存配置 */
+					if (c.mode == 'sta')
+						stas.push({ '.name': i.section, device: rn, mode: 'sta', network: Array.isArray(c.network) ? c.network : String(c.network || '').split(' '), ssid: c.ssid, key: c.key, wds: c.wds, disabled: c.disabled });
 				});
 			});
 			const br = { g2: null, g5: null };
@@ -101,10 +102,19 @@ return view.extend({
 			/* STA 段按模式拆分（20261212 定案）：wds_sta=桥入 lan，wisp_sta=独占 wwan */
 			const staSec = (mode == 'relay') ? 'wds_sta' : 'wisp_sta';
 			const sta = uci.get('wireless', staSec) || uci.get('wireless', 'mode_sta') || {};
+			/* 4 模式配置隔离（20261211 用户定案）：各模式 STA 配置独立回显，切卡联动 */
+			const segCfg = (name) => {
+				const ub = (stas || []).find(s => s['.name'] == name) || {};
+				const u = uci.get('wireless', name) || {};
+				return { exists: !!u['.name'], enabled: !!u['.name'] && u.disabled != '1',
+					ssid: u.ssid || ub.ssid || '', key: u.key || '',
+					band: ((u.device || ub.device) == this._br.g2) ? 'g2' : (((u.device || ub.device) == this._br.g5) ? 'g5' : (this._br.g2 ? 'g2' : 'g5')) };
+			};
 			const curDns = Array.isArray(wan.dns) ? wan.dns : (wan.dns ? [ wan.dns ] : []);
 			return {
 				mode: mode,
 				lan: lan, wan: wan, sta: sta,
+				wds: segCfg('wds_sta'), wisp: segCfg('wisp_sta'),
 				dhcpIgnore: uci.get('dhcp', 'lan', 'ignore') == '1',
 				curDns: curDns,
 				staBand: (() => { const br = this._br || { g2: null, g5: null }; return (sta.device == br.g2) ? 'g2' : (sta.device == br.g5 ? 'g5' : (br.g2 ? 'g2' : 'g5')); })()
@@ -388,23 +398,35 @@ return view.extend({
 			if (id == self._curMode) return;
 			self._curMode = id;
 			paint();
+			/* 4 模式配置隔离（20261211 用户定案）：切卡回显该模式自己的已保存配置，
+			 * 点「保存并应用」才落盘——切卡本身不写任何 uci */
+			if (id == 'relay' || id == 'wisp') self.fillStaForm(id == 'relay' ? data.wds : data.wisp);
 			/* 进入中继/放大：不预扫描（用户定案 20261208），点「重新扫描」按钮才扫描 */
 		};
 
-
-		/* 首次进入：把当前模式的 STA 现状回显（与 relay.js 同口径：已配置 SSID 直显
-		 * 「当前配置」，不依赖扫描结果命中；重新扫描/换频段仍可更换） */
-		if (cur == 'relay' || cur == 'wisp') {
-			if (data.sta.ssid) {
+		/* 按 segCfg 回显 STA 表单（band/SSID/密码）；无配置则清空待填 */
+		this.fillStaForm = (seg) => {
+			if (!seg) return;
+			if (seg.band) band.value = seg.band;
+			if (seg.ssid) {
+				ssidMode.value = 'scan';
 				ssidSel.innerHTML = '';
-				ssidSel.appendChild(E('option', { value: data.sta.ssid },
-					[ data.sta.ssid + T('（当前配置）', ' (current)') ]));
-				ssidSel.value = data.sta.ssid;
-				scanState.textContent = T('已配置上级网络，点「重新扫描」可更换', 'Upstream configured — rescan to change');
+				ssidSel.appendChild(E('option', { value: seg.ssid },
+					[ seg.ssid + T('（该模式已保存配置）', ' (saved for this mode)') ]));
+				ssidSel.value = seg.ssid;
+				scanState.textContent = T('已保存上级网络，点「重新扫描」可更换', 'Saved — rescan to change');
 			} else {
 				ssidMode.value = 'manual';
-				ssidSel.appendChild(E('option', { value: '' }, [T('请扫描后选择', 'Scan and pick')]));
+				const m = document.getElementById('md-ssid-manual');
+				if (m) m.value = '';
 			}
+			pass.value = seg.key || '';
+		};
+
+
+		/* 首次进入：按当前模式回显该模式的已保存配置（4 模式隔离，与切卡联动同源） */
+		if (cur == 'relay' || cur == 'wisp') {
+			self.fillStaForm(cur == 'relay' ? data.wds : data.wisp);
 		}
 		syncSsidMode();
 
