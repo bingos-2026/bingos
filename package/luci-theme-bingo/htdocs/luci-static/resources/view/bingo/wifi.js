@@ -355,6 +355,17 @@ return view.extend({
 		};
 
 		return uci.load('wireless').then(() => {
+			/* M13：带宽-信道组合校验（20261212）——5G 160MHz 仅 36/44/52/60 主信道
+			 * 合法（36-64 块）；149 系选 160 驱动会静默降 HE80（V20261211 实测），
+			 * 这里 apply 前显式拦截，避免「选了 160 实跑 80」的无感知降级。 */
+			for (const x of bands) {
+				if (x.b.key != '5g' || x.bwS.value != '160') continue;
+				if (x.chanS.value == 'auto') continue;
+				if (!['36', '44', '52', '60'].includes(x.chanS.value)) {
+					td.toast(T('160MHz 仅支持信道 36/44/52/60，请调整带宽或信道', '160MHz supports channels 36/44/52/60 only; adjust bandwidth or channel'));
+					return;
+				}
+			}
 			/* 全局：国家码写两 radio */
 			for (const r of uci.sections('wireless', 'wifi-device'))
 				uci.set('wireless', r['.name'], 'country', ctx.ccS.value);
