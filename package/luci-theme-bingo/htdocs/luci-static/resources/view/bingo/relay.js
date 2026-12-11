@@ -337,7 +337,8 @@ return view.extend({
 		};
 		/* 独立 wwan/relay_bridge 段的幂等清理（wisp/relay 各自使用，关闭时一并回收） */
 		const dropAuxIfaces = () => {
-			if (uci.get('network', 'wwan')) uci.remove('network', 'wwan');
+			/* 辅助接口段保留只停用（disabled=1），切回时原样恢复——20261211 用户定案 */
+			if (uci.get('network', 'wwan')) uci.set('network', 'wwan', 'disabled', '1');
 			if (uci.get('network', 'relay_bridge')) uci.remove('network', 'relay_bridge');
 			/* wan zone 里可能残留 wwan 成员（浏览器端 uci 无 @zone[N] 语法，遍历具名段） */
 			uci.sections('firewall', 'zone').forEach(z => {

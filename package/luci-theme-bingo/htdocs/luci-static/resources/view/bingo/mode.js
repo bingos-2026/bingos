@@ -46,11 +46,11 @@ function asList(v) {
 }
 
 /* 按现状探测模式（bingo.mode.cur 缺省时兜底） */
-function detectMode(network, wireless) {
+function detectMode(network, stas) {
 	const ports = asList(network['@device[0]'] ? network['@device[0]'].ports : []);
 	const wan = network.wan || {};
-	const sta = (uci.sections('wireless', 'wifi-iface') || []).find(s =>
-		s.mode == 'sta' && s['.name'] != 'wwan' && s.disabled != '1');
+	/* STA 段由调用方从 ubus wireless status 提取（uci 缓存不可靠） */
+	const sta = (stas || []).find(s => s.mode == 'sta' && s['.name'] != 'wwan');
 	if (sta) {
 		const nets = asList(sta.network);
 		if (nets.indexOf('lan') > -1) return 'relay';
@@ -73,9 +73,29 @@ return view.extend({
 				/* board.json 结构：network.lan.ports=[lan1..] 数组 + network.wan.ports=['wan'] */
 				this._physPorts = ((bn.lan || {}).ports || []).concat((bn.wan && bn.wan.ports) || ['wan']);  /* board.json 的 wan 段无 ports 字段，兜底 'wan' */
 			} catch (e) { this._physPorts = null; }
-			return L.resolveDefault(uci.load(['network', 'wireless', 'dhcp', 'bingo', 'firewall']), null).then(() => {
+			/* STA/radio 探测改走 ubus（wifiInfo→network.wireless status）：LuCI uci.load 存在并发缓存竞态，
+			 * wireless 包会被标记为「已加载空态」导致 sections 读空（20261211 实锤 sta=[]）。
+			 * uci.load('wireless') 保留用于写路径（apply 时 uci.set 需要），读路径一律 ubus。 */
+			const wlSt = L.resolveDefault(td.wifiInfo(), null);
+			return L.resolveDefault(uci.load(['network', 'wireless', 'dhcp', 'bingo', 'firewall']), null).then(() => wlSt).then(wifi => {
+			const radios = (wifi || {}).radios || {};
+			const stas = [];
+			Object.keys(radios).forEach(rn => {
+				((radios[rn] || {}).interfaces || []).forEach(i => {
+					const c = (i && i.config) || {};
+					if (c.mode == 'sta' && !c.disabled)
+						stas.push({ '.name': i.section, device: rn, mode: 'sta', network: Array.isArray(c.network) ? c.network : String(c.network || '').split(' '), ssid: c.ssid, wds: c.wds, disabled: c.disabled });
+				});
+			});
+			const br = { g2: null, g5: null };
+			Object.keys(radios).forEach(rn => {
+				const b = ((radios[rn] || {}).config || {}).band;
+				if (b == '2g' && !br.g2) br.g2 = rn;
+				if (b == '5g' && !br.g5) br.g5 = rn;
+			});
+			this._br = br;   /* render/apply 共用（uci 缓存不可靠，频段映射以本次 ubus 结果为准） */
 			const mode = (uci.get('bingo', 'mode', 'cur') || '')
-				|| detectMode({ 'wan': uci.get('network', 'wan'), '@device[0]': uci.get('network', '@device[0]') }, null);
+				|| detectMode({ 'wan': uci.get('network', 'wan'), '@device[0]': uci.get('network', '@device[0]') }, stas);
 			const lan = uci.get('network', 'lan') || {};
 			const wan = uci.get('network', 'wan') || {};
 			/* STA 段按模式拆分（20261212 定案）：wds_sta=桥入 lan，wisp_sta=独占 wwan */
@@ -87,7 +107,7 @@ return view.extend({
 				lan: lan, wan: wan, sta: sta,
 				dhcpIgnore: uci.get('dhcp', 'lan', 'ignore') == '1',
 				curDns: curDns,
-				staBand: (() => { const br = td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' }; return (sta.device == br.g2) ? 'g2' : (sta.device == br.g5 ? 'g5' : (br.g2 ? 'g2' : 'g5')); })()
+				staBand: (() => { const br = this._br || { g2: null, g5: null }; return (sta.device == br.g2) ? 'g2' : (sta.device == br.g5 ? 'g5' : (br.g2 ? 'g2' : 'g5')); })()
 			};
 			});
 		});
@@ -170,7 +190,7 @@ return view.extend({
 		]);
 
 		/* ---- 中继/放大 STA 控件（r110 改造中误删，r112 恢复；id 前缀 md-*） ---- */
-		const br = td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' };
+		const br = this._br || { g2: null, g5: null };
 		const band = E('select', { id: 'md-band', 'class': 'net-i' }, [
 			E('option', { value: 'g2' }, [T('2.4G', '2.4 GHz')]),
 			E('option', { value: 'g5' }, [T('5G', '5 GHz')])
@@ -332,7 +352,7 @@ return view.extend({
 		/* 扫描填充下拉 */
 		const fillScan = (keepSsid) => {
 			scanState.textContent = T('扫描中…', 'Scanning…');
-			L.resolveDefault(callScan((td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' })[band.value] || band.value), {}).then(res => {
+			L.resolveDefault(callScan((this._br || { g2: 'radio0', g5: 'radio1' })[band.value] || band.value), {}).then(res => {
 				const list = (res && res.results) || [];
 				ssidSel.innerHTML = '';
 				for (const r of list) {
@@ -450,7 +470,7 @@ return view.extend({
 		const sta = uci.get('wireless', curSta);
 		const staWrite = (network, on) => {
 			if (!sta) uci.add('wireless', 'wifi-iface', curSta);
-			uci.set('wireless', curSta, 'device', (td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' })[ctx.band.value] || ctx.band.value);
+			uci.set('wireless', curSta, 'device', (this._br || { g2: 'radio0', g5: 'radio1' })[ctx.band.value] || ctx.band.value);
 			uci.set('wireless', curSta, 'mode', 'sta');
 			uci.set('wireless', curSta, 'network', network);
 			uci.set('wireless', curSta, 'disabled', on ? '0' : '1');
@@ -478,10 +498,12 @@ return view.extend({
 				}
 			}
 		};
-		/* 独立 wwan/relay_bridge 辅助（与 relay.js 同口径，20261208 定稿） */
+		/* 独立 wwan/relay_bridge 辅助（与 relay.js 同口径，20261208 定稿）
+		 * 20261212 用户定案：辅助接口段配置保留只停用（disabled=1），不删除——
+		 * 切回中继时 proto/ipaddr/网关/DNS 原样恢复（20261211 用户重申"之前的配置也需要保存，只是不应用"） */
 		const dropAuxIfaces = () => {
-			if (uci.get('network', 'wwan')) uci.remove('network', 'wwan');
-			if (uci.get('network', 'relay_bridge')) uci.remove('network', 'relay_bridge');
+			if (uci.get('network', 'wwan')) uci.set('network', 'wwan', 'disabled', '1');
+			if (uci.get('network', 'relay_bridge')) uci.set('network', 'relay_bridge', 'disabled', '1');
 			uci.sections('firewall', 'zone').forEach(z => {
 				if (z.name != 'wan') return;
 				const nets = asList(uci.get('firewall', z['.name'], 'network'));
