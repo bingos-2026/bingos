@@ -1,0 +1,20 @@
+{#
+ Bingo — an elegant LuCI theme
+ Licensed to the public under the Apache License 2.0.
+-#}
+		{% if (!blank_page): %}
+					<footer class="td-footer">
+						{% if (match(dispatcher.lang ?? '', /^zh/)): %}
+						<span>BingOS・让 OpenWrt 更易用!</span>
+						{% else %}
+						<span>BingOS・OpenWrt Made Simple!</span>
+						{% endif %}
+					</footer>
+				</div>
+			</main>
+		</div>
+		<ul id="modemenu" style="display:none"></ul>
+		<script>L.require('menu-bingo')</script>
+		{% endif %}
+	</body>
+</html>
