@@ -791,8 +791,17 @@ function uplinks() {
 		const nets = s => Array.isArray(s.network) ? s.network : String(s.network || '').split(' ');
 
 		/* ---- 中继（STA）侧：network 可为 wwan（经典中继）/ wan（旧热点放大）/ lan（万能中继桥接）----
-		 * 三种形态都没有独立 wwan 接口时，连接态与信号以 iwinfo assoclist 为准，地址/网关/DNS 取宿主接口。 */
-		const stas = (uci.sections('wireless', 'wifi-iface') || []).filter(s => s.mode == 'sta' && s.disabled != '1');
+		 * 三种形态都没有独立 wwan 接口时，连接态与信号以 iwinfo assoclist 为准，地址/网关/DNS 取宿主接口。
+		 * STA 段改从 wlSt（ubus wireless status）取：uplinks 与页面 load 并发 uci.load 时缓存互相替换（LuCI uci.load 竞态），
+		 * uci.sections 会读到空（20261211 上级 SSID 显示占位报障根因）。 */
+		const stas = [];
+		Object.keys(wlSt || {}).forEach(rn => {
+			(wlSt[rn] && wlSt[rn].interfaces || []).forEach(i => {
+				const c = (i && i.config) || {};
+				if (c.mode == 'sta' && !c.disabled)
+					stas.push({ '.name': i.section, device: rn, mode: 'sta', network: Array.isArray(c.network) ? c.network : nets(c.network), ssid: c.ssid, key: c.key, wds: c.wds, disabled: c.disabled });
+			});
+		});
 		const staSec = stas.find(s => nets(s).some(n => n == 'wwan' || n == 'wan' || n == 'lan')) || null;
 		const wwIf = list.find(i => i.interface == 'wwan');
 		const wanIf = list.find(i => i.interface == 'wan');
