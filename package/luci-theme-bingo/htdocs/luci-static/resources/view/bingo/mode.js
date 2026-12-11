@@ -87,7 +87,7 @@ return view.extend({
 				lan: lan, wan: wan, sta: sta,
 				dhcpIgnore: uci.get('dhcp', 'lan', 'ignore') == '1',
 				curDns: curDns,
-				staBand: (sta.device == 'radio0') ? 'radio0' : 'radio1'
+				staBand: (() => { const br = td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' }; return (sta.device == br.g2) ? 'g2' : (sta.device == br.g5 ? 'g5' : (br.g2 ? 'g2' : 'g5')); })()
 			};
 			});
 		});
@@ -170,9 +170,10 @@ return view.extend({
 		]);
 
 		/* ---- 中继/放大 STA 控件（r110 改造中误删，r112 恢复；id 前缀 md-*） ---- */
+		const br = td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' };
 		const band = E('select', { id: 'md-band', 'class': 'net-i' }, [
-			E('option', { value: 'radio0' }, [T('2.4G', '2.4 GHz')]),
-			E('option', { value: 'radio1' }, [T('5G', '5 GHz')])
+			E('option', { value: 'g2' }, [T('2.4G', '2.4 GHz')]),
+			E('option', { value: 'g5' }, [T('5G', '5 GHz')])
 		]);
 		band.value = data.staBand;
 
@@ -331,7 +332,7 @@ return view.extend({
 		/* 扫描填充下拉 */
 		const fillScan = (keepSsid) => {
 			scanState.textContent = T('扫描中…', 'Scanning…');
-			L.resolveDefault(callScan(band.value), {}).then(res => {
+			L.resolveDefault(callScan((td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' })[band.value] || band.value), {}).then(res => {
 				const list = (res && res.results) || [];
 				ssidSel.innerHTML = '';
 				for (const r of list) {
@@ -449,7 +450,7 @@ return view.extend({
 		const sta = uci.get('wireless', curSta);
 		const staWrite = (network, on) => {
 			if (!sta) uci.add('wireless', 'wifi-iface', curSta);
-			uci.set('wireless', curSta, 'device', ctx.band.value);
+			uci.set('wireless', curSta, 'device', (td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' })[ctx.band.value] || ctx.band.value);
 			uci.set('wireless', curSta, 'mode', 'sta');
 			uci.set('wireless', curSta, 'network', network);
 			uci.set('wireless', curSta, 'disabled', on ? '0' : '1');

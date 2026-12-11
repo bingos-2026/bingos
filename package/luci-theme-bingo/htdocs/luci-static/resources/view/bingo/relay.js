@@ -86,7 +86,7 @@ return view.extend({
 			return {
 				on: on,
 				mode: (on ? mode : (uci.get('bingo', 'mode', 'cur') == 'wisp' ? 'wisp' : 'relay')),
-				band: (sta.device == 'radio0') ? 'radio0' : 'radio1',
+				band: (() => { const br = td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' }; return (sta.device == br.g2) ? 'g2' : (sta.device == br.g5 ? 'g5' : (br.g2 ? 'g2' : 'g5')); })(),
 				staSsid: sta.ssid || '',
 				staEnc: (sta.encryption && sta.encryption != 'none') ? true : false,
 				staKey: sta.key || '',
@@ -121,9 +121,10 @@ return view.extend({
 		]);
 		md.value = data.mode;
 
+		const br = td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' };
 		const band = E('select', { id: 'rl-band', 'class': 'net-i' }, [
-			E('option', { value: 'radio0' }, [T('2.4G', '2.4 GHz')]),
-			E('option', { value: 'radio1' }, [T('5G', '5 GHz')])
+			E('option', { value: 'g2' }, [T('2.4G', '2.4 GHz')]),
+			E('option', { value: 'g5' }, [T('5G', '5 GHz')])
 		]);
 		band.value = data.band;
 
@@ -201,7 +202,7 @@ return view.extend({
 		const initialSsid = data.staSsid;
 		const fillScan = (keepSsid) => {
 			scanState.textContent = T('扫描中…', 'Scanning…');
-			L.resolveDefault(callScan(band.value), {}).then(res => {
+			L.resolveDefault(callScan((td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' })[band.value] || band.value), {}).then(res => {
 				const list = ((res && res.results) || []).slice()
 					/* 按信号强度降序：强的上级网络排前面，肉眼可先挑信号好的 */
 					.sort((a, b) => (b.signal != null ? b.signal : -999) - (a.signal != null ? a.signal : -999));
@@ -422,7 +423,7 @@ return view.extend({
 			/* STA 具名段（与 mode.js 共用 mode_sta） */
 			const staWrite = (network) => {
 				if (!uci.get('wireless', STA)) uci.add('wireless', 'wifi-iface', STA);
-				uci.set('wireless', STA, 'device', ctx.band.value);
+				uci.set('wireless', STA, 'device', (td.bandRadios ? td.bandRadios() : { g2: 'radio0', g5: 'radio1' })[ctx.band.value] || ctx.band.value);
 				uci.set('wireless', STA, 'mode', 'sta');
 				uci.set('wireless', STA, 'network', network);
 				uci.set('wireless', STA, 'disabled', '0');

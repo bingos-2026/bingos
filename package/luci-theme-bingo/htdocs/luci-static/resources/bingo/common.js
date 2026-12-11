@@ -760,6 +760,17 @@ function defaultRoute(text) {
  * 返回 { wan:{...原有 wan() 字段...}, relay:{ exists, up, ssid, signal, ip, proto } }。
  * 所有 ubus/文件读取都 L.resolveDefault 兜底，任何一个查询失败都不会卡住页面渲染。
  * wan() 保留为本函数的兼容封装（只取 wan 部分），旧调用点不用改。 */
+/* 双栈频段→wifi-device 段名映射（mac80211 radio0/radio1 与 mtwifi MT7981_1_1/MT7981_1_2 通用）。
+ * 以 wifi-device 的 band 字段为准（两栈都带 band='2g'/'5g'）。要求调用方已 uci.load('wireless')。 */
+function bandRadios() {
+	const out = { g2: null, g5: null };
+	uci.sections('wireless', 'wifi-device').forEach(r => {
+		if (r.band == '2g' && !out.g2) out.g2 = r['.name'];
+		if (r.band == '5g' && !out.g5) out.g5 = r['.name'];
+	});
+	return out;
+}
+
 function uplinks() {
 	/* WISP/中继判定：查 wireless 配置里的 STA 段（比 ubus status 的接口对象结构更稳定） */
 	const wlP = L.resolveDefault(uci.load('wireless'), null);
@@ -1000,7 +1011,7 @@ return baseclass.extend({
 	loadSettings: loadSettings, saveSettings: saveSettings, applyLook: applyLook, toast: toast, motion: motion, leave: leave, press: press,
 	mt: mt,
 	rate: rate, bytes: bytes, duration: duration, signal: signal, quality: quality, bandName: bandName, connName: connName,
-	readFile: readFile, temperature: temperature, wifiInfo: wifiInfo, clients: clients, uplinks: uplinks, wan: wan, ports: ports, dnsName: dnsName, netdev: netdev, cpuStat: cpuStat,
+	readFile: readFile, temperature: temperature, wifiInfo: wifiInfo, clients: clients, uplinks: uplinks, wan: wan, ports: ports, dnsName: dnsName, netdev: netdev, cpuStat: cpuStat, bandRadios: bandRadios,
 	board: () => L.resolveDefault(callBoard(), {}),
 	sysinfo: () => L.resolveDefault(callInfo(), {}),
 	services: () => L.resolveDefault(callServices(), {}), mounts: () => L.resolveDefault(callMounts(), []),
