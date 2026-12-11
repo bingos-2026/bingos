@@ -384,7 +384,7 @@ function mtwifi_cfg_setup(argv)
     dats.ApCliEnable = 0
     dats.ApCliSsid = ""
     dats.ApCliBssid = ""
-    dats.MACRepeaterEn = 0
+    -- passthrough: handled below
     dats.ApcliMacAddress = ""
     dats.ApCliAuthMode = ""
     dats.ApCliEncrypType = ""
@@ -400,7 +400,7 @@ function mtwifi_cfg_setup(argv)
             end
             dats.ApCliSsid = v.config.ssid or ""
             dats.ApCliBssid = v.config.bssid or ""
-            dats.MACRepeaterEn = (v.config.bssid and v.config.bssid ~= "") and 1 or 0
+            dats.MACRepeaterEn = ((v.config.bssid and v.config.bssid ~= "") or (v.config.macrepeater and v.config.macrepeater ~= false)) and 1 or 0
             dats.ApcliMacAddress = v.config.macaddr or ""
             dats.ApCliAuthMode = defs.enc2dat[v.config.encryption][1]
             dats.ApCliEncrypType = defs.enc2dat[v.config.encryption][2]
@@ -513,6 +513,14 @@ function mtwifi_cfg_setup(argv)
         for i = 1, bssid_num do
             dats[k..tostring(i)] = v
         end
+    end
+
+    -- WDS passthrough (uci iface option wdsenable/wdslist)
+    for _, vv in pairs(cfg.interfaces) do
+        if (vv.config.wdsenable and vv.config.wdsenable ~= false) or vv.config.wdsbridge then
+            dats.WdsEnable = tostring((vv.config.wdsenable and vv.config.wdsenable ~= true) and vv.config.wdsenable or 2)
+        end
+        if vv.config.wdslist and vv.config.wdslist ~= "" then dats.WdsList = vv.config.wdslist end
     end
 
     for _, vif_table in ipairs({defs.vif_mac, defs.vif_acl}) do
