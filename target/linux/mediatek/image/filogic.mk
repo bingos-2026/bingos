@@ -111,7 +111,7 @@ define Device/tenhot_wr3000k-v2
   DEVICE_MODEL := WR3000K_V2
   DEVICE_DTS := mt7981b-tenhot-wr3000k-v2
   DEVICE_DTS_DIR := ../dts
-  DEVICE_PACKAGES := mtwifi-cfg luci-app-mtwifi-cfg warp mt7981-wo-firmware luci-theme-bingo gawk libreadline
+  DEVICE_PACKAGES := mtwifi-cfg luci-app-mtwifi-cfg kmod-warp luci-lib-nixio luci-theme-bingo gawk libreadline
   UBINIZE_OPTS := -E 5
   BLOCKSIZE := 128k
   PAGESIZE := 2048

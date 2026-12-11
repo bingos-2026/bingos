@@ -6,6 +6,7 @@
 
 include $(TOPDIR)/rules.mk
 
+PKG_NAME:=luci-app-mtwifi-cfg
 LUCI_TITLE:=LuCI support for mtwifi-cfg
 LUCI_DEPENDS:=+mtwifi-cfg
 LUCI_PKGARCH:=all
