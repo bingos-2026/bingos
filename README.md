@@ -37,6 +37,7 @@ BingOS is a consumer router firmware deeply customized from OpenWrt (ImmortalWrt
 | 设备 | 平台 | 说明 |
 |---|---|---|
 | WR1811KJ (JCG Q20) | MT7621 / AX1800 | 当前主线分支 `wr1811kj-2410.6` |
+| WR3000K_V2 (Tenhot) | MT7981B / AX3000 | 分支 `WR3000K_V2`，无线驱动 mtwifi（上游 padavanonly/immortalwrt-mt798x-6.6，基线 24.10-SNAPSHOT / 内核 6.6.133）；早期沃存适配基于 ImmortalWrt 官方 v24.10.6（mt76），mtwifi 迁移后已弃用 |
 
 ## 构建
 
@@ -55,7 +56,7 @@ make defconfig
 make -j$(nproc)
 ```
 
-> 注意：本仓库每产品一个分支（当前 `wr1811kj-2410.6`）；`make` 不可并发修改同一 build_dir；改 base-files 后需重编。完整依赖清单参见 [README.ImmortalWrt.md](README.ImmortalWrt.md)。
+> 注意：本仓库每产品一个分支（`wr1811kj-2410.6` / `WR3000K_V2`）；`make` 不可并发修改同一 build_dir；改 base-files 后需重编。完整依赖清单参见 [README.ImmortalWrt.md](README.ImmortalWrt.md)。
 
 ## 许可证
 
