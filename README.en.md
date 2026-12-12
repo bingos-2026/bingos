@@ -35,6 +35,7 @@ All 51 page screenshots are in [docs/screenshots/](docs/screenshots/).
 | Device | Platform | Notes |
 |---|---|---|
 | WR1811KJ (JCG Q20) | MT7621 / AX1800 | Mainline branch `wr1811kj-2410.6` |
+| WR3000K_V2 (Tenhot) | MT7981B / AX3000 | Branch `WR3000K_V2`, wireless driver mtwifi (upstream padavanonly/immortalwrt-mt798x-6.6, baseline 24.10-SNAPSHOT / kernel 6.6.133); early mt76 adaptation was based on official ImmortalWrt v24.10.6, superseded by the mtwifi migration |
 
 ## Building
 
@@ -53,7 +54,7 @@ make defconfig
 make -j$(nproc)
 ```
 
-> Notes: one branch per product (currently `wr1811kj-2410.6`); never run concurrent `make` against the same build_dir; rebuild (don't prune) after modifying base-files.
+> Notes: one branch per product (`wr1811kj-2410.6` / `WR3000K_V2`); never run concurrent `make` against the same build_dir; rebuild (don't prune) after modifying base-files.
 
 ## License
 
