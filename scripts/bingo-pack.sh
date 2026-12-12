@@ -24,7 +24,7 @@ esac
 DEV=${DEV:-jcg_q20}
 case "$DEV" in
     jcg_q20)            TGTDIR=ramips/mt7621;   IMGS="immortalwrt-ramips-mt7621-$DEV-squashfs-factory.bin immortalwrt-ramips-mt7621-$DEV-squashfs-sysupgrade.bin" ;;
-    tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="immortalwrt-mediatek-filogic-$DEV-squashfs-sysupgrade.bin immortalwrt-mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
+    tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="immortalwrt-mediatek-filogic-$DEV-squashfs-sysupgrade.bin immortalwrt-mediatek-filogic-$DEV-squashfs-factory.bin immortalwrt-mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
     *) echo "未知机型: $DEV"; exit 1 ;;
 esac
 STAMP_FILE="$TOPD/.bingo-pack-stamp"
