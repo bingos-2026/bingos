@@ -1,8 +1,10 @@
 #!/bin/sh
-# WAN 口管理访问：出厂即从 WAN 口可访问 Web(80/443) 与 SSH(22)。
-# ① dropbear 去掉 Interface 限制（默认仅 lan），改为监听所有接口（含 wan）。
-# ② wan 侧显式放行 80/443（wan zone input 已由 46-bingo-mgmt-hijack 设 ACCEPT，
-#    此规则作为显式声明保留：日后收紧 input 策略时仍保证 web 口可达）。
+# 出厂默认开启 WAN 口管理访问（http/ssh），复位升级（sysupgrade -n）后依然生效。
+# 本脚本固化「安全 → 管理安全」页面两个开关的出厂默认值（与页面完全联动，不冲突）：
+#   ① dropbear 监听范围 = LAN+WAN（unset Interface）——对应页面「SSH 监听范围」下拉
+#   ② firewall bingo_mgmt 规则 = WAN 访问开（放行 80/443）——对应页面「WAN 访问」开关
+# 用户可在页面随时改回（仅 LAN / 关闭 WAN 访问）；本脚本仅在首次开机（uci-defaults）运行一次。
+# wan zone input=ACCEPT 已由 46-bingo-mgmt-hijack 出厂固化，此处 bingo_mgmt 规则作为显式声明保留。
 
 # ① SSH 监听所有接口（去掉 dropbear 的 lan 限定）
 uci -q delete dropbear.@dropbear[0].Interface 2>/dev/null
