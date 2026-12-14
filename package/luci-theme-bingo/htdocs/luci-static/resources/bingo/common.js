@@ -12,7 +12,7 @@
 
 const ZH = /^zh/i.test(document.documentElement.getAttribute('lang') || '');
 const T = (zh, en) => ZH ? zh : en;
-const SPRITE = '/luci-static/bingo/icons.svg?v=20261215do';
+const SPRITE = '/luci-static/bingo/icons.svg?v=20261216ui';
 /* 主题打包版本（Bingo_V<yyyyMMddHHMM>）：bingo-pack.sh 打包时 sed 注入、打包后还原为 Bingo_V0 模板 */
 const BUILD = 'Bingo_V0';
 /* 主题版本号 Bingo-V<pkgver>-r<release>：随 PKG_RELEASE bump 同步改（luci.mk 空 Build/Compile
@@ -645,6 +645,8 @@ function wifiInfo() {
 			(r.interfaces || []).forEach(i => {
 				if ((i.config || {}).mode == 'ap' && i.ifname)
 					aps.push({ radio: rname, band: (r.config || {}).band, ifname: i.ifname, ssid: (i.iwinfo || {}).ssid || (i.config || {}).ssid,
+					           /* 首页 Wi-Fi 卡要展示名称与密码：key/encryption 取自 uci（network.wireless status 已带 config） */
+					           key: (i.config || {}).key || '', encryption: (i.config || {}).encryption || '',
 					           network: (i.config || {}).network || [], up: !!r.up && !(i.config || {}).disabled });
 			});
 		});

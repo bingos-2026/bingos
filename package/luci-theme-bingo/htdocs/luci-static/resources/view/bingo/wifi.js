@@ -236,7 +236,8 @@ return view.extend({
 			const ttl = E('h2', {}, [b.title]);
 			const head = E('div', { 'class': 'net-f wifi-state' }, [E('label', {}, [T('状态', 'State')]), onSw.btn]);
 
-			const card = E('section', { 'class': 'td-card td-sect wifi-band', 'data-band': b.key }, [
+			/* id 供首页「设置 ›」深链定位（#td-band-2g / #td-band-5g） */
+			const card = E('section', { 'class': 'td-card td-sect wifi-band', 'data-band': b.key, 'id': 'td-band-' + b.key }, [
 				E('div', { 'class': 'td-head' }, [ttl]),
 				head,
 				basic,
@@ -313,6 +314,9 @@ return view.extend({
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' }, [T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
 
+		/* 首页「设置 ›」带 #wifi-setting / #td-band-2g 进来：等节点进 DOM 后滚到对应区块并高亮 1.6s */
+		requestAnimationFrame(() => this.scrollToHash());
+
 		return E('div', { 'class': 'td-wifi' }, [
 			E('div', { 'class': 'td-head' }, [
 				E('h1', {}, [T('Wi-Fi', 'Wi-Fi')]),
@@ -323,6 +327,20 @@ return view.extend({
 			applyBtn,
 			E('div', { id: 'wifi-result' })
 		]);
+	},
+
+	/* 深链定位：外部（首页「设置 ›」）带 hash 进入时，滚到目标卡片并短暂高亮 */
+	scrollToHash() {
+		const id = (location.hash || '').replace(/^#/, '');
+		if (!id) return;
+		const el = document.getElementById(id);
+		if (!el) return;
+		/* 目标若是频段容器，落到容器里的第一张频段卡上，避免只停在容器顶部空白 */
+		const target = el.querySelector('.wifi-band') || el;
+		const top = target.getBoundingClientRect().top + window.scrollY - 72;   /* 72：让开主题固定头部 */
+		window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+		target.classList.add('td-anchor');
+		setTimeout(() => target.classList.remove('td-anchor'), 1800);
 	},
 
 	apply() {
