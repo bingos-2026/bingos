@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>首页 v2 原型 · WR3000K-V2</title>
+<style>
+/* ===== tokens：直接复用 luci-theme-bingo indigo 调色板 + 修正后的语义色 ===== */
+:root{
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Noto Sans SC","Segoe UI",Roboto,sans-serif;
+  --serif:"Iowan Old Style","Songti SC","Noto Serif SC",Georgia,serif;
+  --canvas:#F4F5FA; --surface:#FCFCFE; --surface-2:#EAEBF5; --hover:#E1E3F0;
+  --line:#DFE1EE; --line-soft:#E8EAF4;
+  --ink:#1B1C28; --ink-2:#4F5266; --ink-3:#666A80;
+  --accent:#5457E8; --accent-2:#4548D6; --on-accent:#fff; --accent-soft:#ECECFB;
+  /* 语义色：原 token 做圆点，新增 -text 变量供文字使用（全部 ≥4.5:1） */
+  --ok:#5F8A55;      --ok-text:#2E6B33;   --ok-soft:#E7EFE2;
+  --warn:#B98330;    --warn-text:#8A5A0F; --warn-soft:#F7EBD5;
+  --bad:#C0533E;     --bad-text:#A8321F;  --bad-soft:#F6DDD5;
+  --r-lg:20px; --r-md:14px; --r-sm:10px;
+  --shadow:0 1px 1px rgba(20,20,20,.03),0 10px 30px -18px rgba(20,20,20,.18);
+  --shadow-pop:0 24px 60px -20px rgba(20,20,20,.35),0 2px 6px rgba(20,20,20,.06);
+  --ease:cubic-bezier(.2,.7,.2,1); --fast:.18s; --base:.28s;
+  --sp:16px;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{min-height:100dvh;background:var(--canvas);color:var(--ink);
+  font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;
+  padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* ===== 布局：移动优先 ===== */
+.app{max-width:960px;margin:0 auto;padding:0 var(--sp)}
+.nav{display:none}
+@media (min-width:901px){
+  body{padding-bottom:24px}
+  .app{display:grid;grid-template-columns:176px minmax(0,1fr);gap:28px;max-width:1160px;padding:24px}
+  .nav{display:flex;flex-direction:column;gap:2px;position:sticky;top:24px;height:calc(100dvh - 48px)}
+  .tabbar{display:none}
+}
+.nav-brand{display:flex;align-items:center;gap:10px;padding:6px 10px 18px;font-weight:600}
+.nav-brand .logo{width:28px;height:28px;border-radius:9px;background:var(--accent);display:grid;place-items:center;color:#fff;font:600 15px/1 var(--serif)}
+.nav a{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:var(--r-md);
+  color:var(--ink-2);text-decoration:none;font-size:14px;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+.nav a:hover{background:var(--hover);color:var(--ink)}
+.nav a[aria-current]{background:var(--accent-soft);color:var(--accent-2);font-weight:600}
+.nav-foot{margin-top:auto;padding:12px;font-size:12px;color:var(--ink-3);line-height:1.5}
+
+/* ===== 顶栏 ===== */
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0 6px}
+.topbar .who{min-width:0}
+.topbar .host{font-size:13px;color:var(--ink-3);overflow-wrap:anywhere}
+.iconbtn{width:44px;height:44px;display:grid;place-items:center;border-radius:var(--r-md);color:var(--ink-2)}
+.iconbtn:hover{background:var(--hover)}
+
+/* ===== 状态大标题（只保留一层状态结论） ===== */
+.hero{padding:6px 0 18px}
+.status{display:inline-flex;align-items:center;gap:8px;font:600 13px/1 var(--sans);
+  padding:7px 11px 7px 9px;border-radius:999px}
+.status .dot{width:8px;height:8px;border-radius:50%}
+.status.ok{background:var(--ok-soft);color:var(--ok-text)} .status.ok .dot{background:var(--ok)}
+.status.warn{background:var(--warn-soft);color:var(--warn-text)} .status.warn .dot{background:var(--warn)}
+.status.bad{background:var(--bad-soft);color:var(--bad-text)} .status.bad .dot{background:var(--bad)}
+.hero h1{font:500 24px/1.25 var(--serif);letter-spacing:-.01em;margin:10px 0 6px}
+.hero p{font-size:14px;color:var(--ink-2);overflow-wrap:anywhere}
+
+/* ===== 卡片 ===== */
+.card{background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r-lg);
+  padding:18px;box-shadow:var(--shadow);margin-bottom:14px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.card h2{font:500 17px/1.3 var(--sans);letter-spacing:-.01em}
+.card .hint{font-size:13px;color:var(--ink-3);margin-bottom:12px}
+
+/* Wi-Fi 名片：首页最高优先级 */
+.kv{display:flex;align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line-soft);min-width:0}
+.kv:first-of-type{border-top:0}
+.kv .k{font-size:13px;color:var(--ink-3);width:40px;flex:none}
+.kv .v{font-size:17px;font-weight:600;letter-spacing:.02em;min-width:0;overflow-wrap:anywhere;flex:1}
+.kv .v.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:16px;letter-spacing:.08em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv .v.mono.on{white-space:normal;overflow-wrap:anywhere;letter-spacing:.02em}
+.kv-acts{display:flex;gap:4px;flex:none}
+.btn-ico{width:44px;height:44px;display:grid;place-items:center;border-radius:var(--r-sm);color:var(--ink-2)}
+.btn-ico:hover{background:var(--hover);color:var(--ink)}
+.wifi-foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.tag-soft{font-size:12px;padding:4px 9px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);white-space:nowrap}
+.band-head{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin:4px 0 0;min-width:0}
+.band-head .ssid{flex:1;min-width:0;font-size:15px;font-weight:600;letter-spacing:.01em;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{font-size:12px;font-weight:600;letter-spacing:.02em;padding:3px 8px;border-radius:7px;
+  background:var(--accent-soft);color:var(--accent-2)}
+.band-note{font-size:12px;color:var(--ink-3)}
+/* 访客网络：与家里网络视觉分区，强调"给朋友的这一份" */
+.guest{background:var(--surface-2);border-radius:14px;padding:12px 12px 10px;margin-top:12px}
+.guest-head{gap:8px;margin:0 0 2px}
+.guest-head .guest-ssid{font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.guest-head .btn{min-height:44px;padding:0 12px;font-size:13px}
+.guest .band-note{display:block;margin-top:4px}
+.chip-guest{background:var(--ok-soft);color:var(--ok-text)}
+.head-link{margin-left:auto;display:inline-flex;align-items:center;min-height:44px;padding:0 12px;
+  font-size:13px;color:var(--ink-3);text-decoration:none;white-space:nowrap}
+.head-link:hover{color:var(--ink)}
+.foot-note{margin-top:10px}
+/* 访客 / 主人 切换：默认访客 */
+.seg{display:inline-flex;gap:6px;margin:2px 0 12px}
+.seg button{display:inline-flex;align-items:center;min-height:44px;padding:0 2px;background:none;border:0}
+.seg button .chip{background:var(--surface-2);color:var(--ink-3);font-weight:500;cursor:pointer}
+.seg button:hover .chip{color:var(--ink)}
+.seg button[aria-selected=true] .chip{background:var(--accent-soft);color:var(--accent-2);font-weight:600;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 50%,transparent)}
+.pane-note{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:12px;color:var(--ink-3)}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;
+  border-radius:var(--r-md);font-size:14px;font-weight:600;transition:background var(--fast) var(--ease),transform var(--fast) var(--ease)}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:var(--accent-2)}
+.btn-ghost{background:var(--surface-2);color:var(--ink)}
+.btn-ghost:hover{background:var(--hover)}
+
+/* 拓扑 */
+.topo{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px;padding:8px 0 4px}
+.node{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-width:0;padding:10px 6px;border-radius:var(--r-md)}
+.node .bubble{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:var(--surface-2);color:var(--ink-2)}
+.node.self .bubble{background:var(--accent);color:#fff}
+.node b{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.node span{font-size:12px;color:var(--ink-3)}
+.link{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:11px;color:var(--ink-3);min-width:56px}
+.link .rail{width:100%;height:2px;background:repeating-linear-gradient(90deg,var(--line) 0 4px,transparent 4px 8px);min-width:40px}
+.metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:12px 16px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)}
+@media (min-width:520px){.metrics{grid-template-columns:repeat(3,1fr)}}
+.metric b{display:block;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.metric span{font-size:12px;color:var(--ink-3)}
+
+/* 快捷入口 */
+.quick{display:grid;gap:10px}
+@media (min-width:520px){.quick{grid-template-columns:repeat(3,1fr)}}
+.tile{display:flex;align-items:center;gap:10px;min-height:56px;padding:12px 14px;border-radius:var(--r-md);
+  background:var(--surface);border:1px solid var(--line-soft);box-shadow:var(--shadow);text-align:left;width:100%}
+.tile:hover{background:var(--hover)}
+.tile b{display:block;font-size:14px;font-weight:600}
+.tile span{display:block;font-size:12px;color:var(--ink-3)}
+.tile .bubble{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent-2);flex:none}
+
+/* ===== 底部导航（移动端，图标+文字） ===== */
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;
+  background:var(--surface);border-top:1px solid var(--line);
+  padding-bottom:env(safe-area-inset-bottom);backdrop-filter:none}
+.tabbar a{flex:1;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  font-size:11px;color:var(--ink-3);text-decoration:none}
+.tabbar a[aria-current]{color:var(--accent-2);font-weight:600}
+.tabbar a[aria-current] .i{stroke-width:2}
+@media (min-width:901px){.tabbar{display:none}}
+
+/* ===== 四态 ===== */
+/* 用 hidden 属性控制显隐，避免 display:block 覆盖组件自身的 display:grid/flex */
+.only[hidden]{display:none!important}
+.skel{background:linear-gradient(90deg,var(--surface-2) 25%,var(--hover) 37%,var(--surface-2) 63%);
+  background-size:400% 100%;animation:sk 1.2s var(--ease) infinite;border-radius:8px}
+@keyframes sk{0%{background-position:100% 0}100%{background-position:0 0}}
+.empty{padding:28px 8px;text-align:center}
+.empty .bubble{width:48px;height:48px;border-radius:16px;background:var(--surface-2);display:grid;place-items:center;margin:0 auto 10px;color:var(--ink-3)}
+.empty p{font-size:14px;color:var(--ink-2);margin-bottom:12px}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* ===== 弹层 ===== */
+.sheet{position:fixed;inset:0;z-index:60;display:none;align-items:flex-end;justify-content:center;background:rgba(20,20,30,.42)}
+.sheet[open]{display:flex}
+.sheet-in{background:var(--surface);border-radius:22px 22px 0 0;padding:22px 20px calc(24px + env(safe-area-inset-bottom));
+  width:100%;max-width:460px;box-shadow:var(--shadow-pop);animation:up var(--base) var(--ease)}
+@keyframes up{from{transform:translateY(16px);opacity:.6}to{transform:none;opacity:1}}
+.sheet h3{font:500 18px/1.3 var(--sans);margin-bottom:4px}
+.sheet .hint{font-size:13px;color:var(--ink-3);margin-bottom:16px}
+#qrbox{width:180px;height:180px;margin:0 auto 14px;display:grid;grid-template-columns:repeat(21,1fr);
+  border:1px solid var(--line);border-radius:12px;padding:8px;background:#fff}
+#qrbox i{background:transparent}
+#qrbox i.on{background:var(--ink)}
+
+/* 演示开关（原型专用，置于页面顶部横条，不遮盖内容） */
+.demo{display:flex;gap:4px;align-items:center;padding:8px 16px;background:var(--surface-2);
+  border-bottom:1px solid var(--line);font-size:12px;color:var(--ink-3)}
+.demo .lbl{margin-right:8px;white-space:nowrap}
+.demo button{padding:6px 10px;border-radius:999px;color:var(--ink-3);min-height:32px;white-space:nowrap}
+.demo button[aria-pressed=true]{background:var(--surface);color:var(--accent-2);font-weight:600;box-shadow:var(--shadow)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body data-state="ok">
+
+<div class="demo" role="group" aria-label="原型状态演示">
+  <span class="lbl">状态</span>
+  <button data-s="ok" aria-pressed="true">正常</button>
+  <button data-s="load" aria-pressed="false">加载</button>
+  <button data-s="empty" aria-pressed="false">空</button>
+  <button data-s="error" aria-pressed="false">错误</button>
+</div>
+
+<div class="app">
+  <aside class="nav" aria-label="主导航">
+    <div class="nav-brand"><span class="logo">B</span><span>BingOS</span></div>
+    <a href="#" aria-current="page"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</a>
+    <a href="#"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/></svg>设备</a>
+    <a href="#"><svg class="i" viewBox="0 0 24 24"><path d="M3 9a15 15 0 0 1 18 0"/><path d="M6.5 12.5a10 10 0 0 1 11 0"/><path d="M10 16a5 5 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/></svg>Wi-Fi</a>
+    <a href="#"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18"/></svg>上网</a>
+    <a href="#"><svg class="i" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/></svg>安全</a>
+    <a href="#"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>更多</a>
+    <div class="nav-foot">Bingo-V1.0.21-r134<br>WR3000K-V2</div>
+  </aside>
+
+  <main>
+    <div class="topbar">
+      <div class="who"><div class="host">WR3000K-V2-8917 · 这台路由器</div></div>
+      <button class="iconbtn" aria-label="刷新状态"><svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 4v7h-7"/></svg></button>
+    </div>
+
+    <section class="hero" aria-live="polite">
+      <h1 class="only only-ok"><svg class="i" style="width:22px;height:22px;stroke-width:2.4;color:var(--ok-text);vertical-align:-3px;margin-right:8px" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.6L16 9.5"/></svg>网络正常</h1>
+      <h1 class="only only-error"><svg class="i" style="width:22px;height:22px;stroke-width:2.2;color:var(--bad-text);vertical-align:-3px;margin-right:8px" viewBox="0 0 24 24"><path d="M12 8v5"/><circle cx="12" cy="16.6" r=".7" fill="currentColor"/><path d="M10.3 3.9 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>网络连不上</h1>
+      <h1 class="only only-empty"><svg class="i" style="width:22px;height:22px;stroke-width:2;color:var(--ink-3);vertical-align:-3px;margin-right:8px" viewBox="0 0 24 24"><path d="M3 9a15 15 0 0 1 18 0"/><path d="M6.5 12.5a10 10 0 0 1 11 0"/><path d="M10 16a5 5 0 0 1 4 0"/></svg>还没有设备接入</h1>
+      <h1 class="only only-load" style="color:var(--ink-3)">正在读取状态…</h1>
+      <p class="only only-ok">已运行 38 分钟 · 2 台设备在线</p>
+      <p class="only only-error">宽带账号或密码可能不正确。<a href="#" style="color:var(--accent-2)">去检查上网设置</a></p>
+      <p class="only only-empty">把手机连上下面这个 Wi-Fi，就会自动出现在设备列表里。</p>
+      <p class="only only-load" style="color:var(--ink-3)">稍等，一般 1 秒内完成</p>
+    </section>
+
+    <!-- 首页最高优先级：只放访客那一份。主人网络收进「设置 ›」（20261214 用户定案） -->
+    <section class="card">
+      <div class="card-head"><h2>Wi-Fi 密码</h2><a href="#" class="head-link">设置 ›</a></div>
+
+      <div class="only only-ok">
+        <p class="hint">朋友来就给他这一个，看不到你家电脑和 NAS。</p>
+
+        <div class="band-head guest-head">
+          <span class="chip chip-guest">访客</span>
+          <b class="ssid guest-ssid">Tenbay-Guest</b>
+        </div>
+        <div class="kv">
+          <span class="k">密码</span>
+          <span class="v mono" data-pwd="guest">••••••••••</span>
+          <span class="kv-acts">
+            <button class="btn-ico eye" data-t="guest" aria-label="显示访客网络密码" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            <button class="btn-ico" aria-label="复制访客网络密码"><svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button>
+          </span>
+        </div>
+        <div class="wifi-foot">
+          <button class="btn btn-primary" id="qrbtn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 20h1"/></svg>分享给朋友</button>
+        </div>
+        <p class="band-note foot-note">家里的 2.4G / 5G 网络密码在右上角「设置 ›」里。</p>
+      </div>
+
+      <div class="only only-load">
+        <div class="skel" style="height:44px;margin:14px 0"></div>
+        <div class="skel" style="height:44px;margin:14px 0"></div>
+        <div class="skel" style="height:44px;width:60%;margin:14px 0"></div>
+      </div>
+      <div class="only only-empty">
+        <div class="empty"><div class="bubble"><svg class="i" viewBox="0 0 24 24"><path d="M3 9a15 15 0 0 1 18 0"/><path d="M6.5 12.5a10 10 0 0 1 11 0"/><path d="M10 16a5 5 0 0 1 4 0"/></svg></div>
+        <p>Wi-Fi 目前是关闭的</p><button class="btn btn-primary">打开 Wi-Fi</button></div>
+      </div>
+      <div class="only only-error">
+        <div class="empty"><div class="bubble" style="color:var(--bad-text);background:var(--bad-soft)"><svg class="i" viewBox="0 0 24 24"><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/><path d="M10.3 3.9 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></div>
+        <p>读不到 Wi-Fi 配置</p><button class="btn btn-ghost">重新读取</button></div>
+      </div>
+    </section>
+
+    <!-- 网络连接：状态词只用一套 -->
+    <section class="card">
+      <div class="card-head"><h2>网络连接</h2></div>
+      <div class="topo only only-ok">
+        <div class="node"><span class="bubble"><svg class="i" viewBox="0 0 24 24"><path d="M3 12h18"/><circle cx="6" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg></span><b>Tenbay-2.4G</b><span>上级 Wi-Fi · 中继</span></div>
+        <div class="link"><span>9 ms</span><span class="rail"></span></div>
+        <div class="node self"><span class="bubble"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 20h10"/></svg></span><b>这台路由器</b><span>WR3000K-V2</span></div>
+      </div>
+      <div class="metrics only only-ok">
+        <div class="metric"><b>2 台</b><span>设备正在上网</span></div>
+        <div class="metric"><b>192.168.1.1</b><span>管理地址</span></div>
+        <div class="metric"><b>38 分钟</b><span>已运行</span></div>
+      </div>
+      <div class="only only-load"><div class="skel" style="height:96px;margin-top:10px"></div></div>
+      <div class="only only-empty"><div class="empty"><p>暂无连接信息</p><button class="btn btn-ghost">刷新</button></div></div>
+      <div class="only only-error"><div class="empty"><p>光猫可能没通电或网线没插好</p><button class="btn btn-ghost">重新检测</button></div></div>
+    </section>
+
+    <nav class="quick" aria-label="快捷入口">
+      <button class="tile"><span class="bubble"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/></svg></span><span><b>设备管理</b><span>看看谁在蹭网</span></span></button>
+      <button class="tile"><span class="bubble"><svg class="i" viewBox="0 0 24 24"><path d="M3 9a15 15 0 0 1 18 0"/><path d="M6.5 12.5a10 10 0 0 1 11 0"/><path d="M10 16a5 5 0 0 1 4 0"/></svg></span><span><b>Wi-Fi 设置</b><span>改名字和密码</span></span></button>
+      <button class="tile"><span class="bubble"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span><b>家长控制</b><span>限制上网时间</span></span></button>
+    </nav>
+  </main>
+</div>
+
+<nav class="tabbar" aria-label="底部导航">
+  <a href="#" aria-current="page"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>首页</a>
+  <a href="#"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8"/></svg>设备</a>
+  <a href="#"><svg class="i" viewBox="0 0 24 24"><path d="M3 9a15 15 0 0 1 18 0"/><path d="M6.5 12.5a10 10 0 0 1 11 0"/><path d="M10 16a5 5 0 0 1 4 0"/></svg>Wi-Fi</a>
+  <a href="#"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>更多</a>
+</nav>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="qrttl">
+  <div class="sheet-in">
+    <h3 id="qrttl">让朋友扫这个连 Wi-Fi</h3>
+    <p class="hint">连的是访客网络，看不到你家的电脑和 NAS。</p>
+    <div id="qrbox" aria-hidden="true"></div>
+    <p id="qrmeta" style="text-align:center;font-size:13px;color:var(--ink-2);margin-bottom:16px">
+      Tenbay-Guest · WPA2 加密
+    </p>
+    <p style="font-size:12px;color:var(--ink-3);margin-bottom:14px">原型示意图形，非可扫描二维码。</p>
+    <button class="btn btn-ghost" id="closeSheet" style="width:100%">关闭</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  var PWD = { '2g':'Home@2026', '5g':'Home@5G2026', 'mg':'Home@2026', 'guest':'Guest@2026' };  // 演示用假密码
+  var MASK = '••••••••••';
+
+  /* 每个频段各自显示 / 隐藏密码 */
+  document.querySelectorAll('.eye').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var k = btn.dataset.t, el = document.querySelector('[data-pwd="' + k + '"]');
+      var open = btn.getAttribute('aria-pressed') === 'true';
+      el.textContent = open ? MASK : PWD[k];
+      el.classList.toggle('on', !open);
+      btn.setAttribute('aria-pressed', String(!open));
+      var band = k === '2g' ? ' 2.4G 的' : k === '5g' ? ' 5G 的' : k === 'guest' ? '访客网络' : '';
+      btn.setAttribute('aria-label', (open ? '显示' : '隐藏') + band + '密码');
+    });
+  });
+
+  /* 二维码示意图：按字符串生成确定性 21×21 图案（非可扫描二维码） */
+  function drawQR(str){
+    var box = document.getElementById('qrbox'); box.innerHTML = '';
+    var seed = 0; for (var i=0;i<str.length;i++) seed = (seed*31 + str.charCodeAt(i)) & 0xffff;
+    for (var n=0;n<441;n++){
+      seed = (seed*1103515245 + 12345) & 0x7fffffff;
+      var cell = document.createElement('i');
+      if ((seed >> 8) % 100 < 45) cell.className = 'on';
+      box.appendChild(cell);
+    }
+  }
+  function metaText(){
+    return 'Tenbay-Guest · WPA2 加密 · 仅可上网，看不到家里设备';
+  }
+
+  var sheet = document.getElementById('sheet');
+  document.getElementById('qrbtn').addEventListener('click', function(){
+    document.getElementById('qrmeta').textContent = metaText();
+    drawQR(metaText());
+    sheet.setAttribute('open','');
+  });
+  document.getElementById('closeSheet').addEventListener('click', function(){ sheet.removeAttribute('open'); });
+  sheet.addEventListener('click', function(e){ if (e.target === sheet) sheet.removeAttribute('open'); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') sheet.removeAttribute('open'); });
+
+  /* 访客 / 主人 切换（默认访客；用 hidden 属性，避免 display 覆盖组件自身布局） */
+  document.querySelectorAll('.seg [role="tab"]').forEach(function(t){
+    t.addEventListener('click', function(){
+      document.querySelectorAll('.seg [role="tab"]').forEach(function(x){
+        x.setAttribute('aria-selected', String(x === t));
+      });
+      document.querySelectorAll('.pane').forEach(function(pn){
+        pn.hidden = (pn.id !== 'pane-' + t.dataset.pane);
+      });
+    });
+  });
+
+  /* 四态切换 */
+  document.querySelectorAll('.demo button[data-s]').forEach(function(b){
+    b.addEventListener('click', function(){
+      document.body.dataset.state = b.dataset.s;
+      document.querySelectorAll('.demo button[data-s]').forEach(function(x){
+        x.setAttribute('aria-pressed', String(x === b));
+      });
+      syncState(b.dataset.s);
+    });
+  });
+
+  function syncState(s){
+    document.querySelectorAll('.only').forEach(function(el){
+      el.hidden = !el.classList.contains('only-' + s);
+    });
+  }
+  syncState('ok');
+})();
+</script>
+</body>
+</html>
