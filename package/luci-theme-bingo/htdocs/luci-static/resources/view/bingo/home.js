@@ -186,7 +186,7 @@ return view.extend({
 					<div class="td-card-h"><h3>${esc(T('在线设备', 'Online devices'))}</h3><a href="${L.url('admin/clients')}">${esc(T('全部', 'All'))}${icon('chev')}</a></div>
 					<div id="td-devs"><div class="td-empty-row">${esc(T('正在读取…', 'Loading…'))}</div></div>`) ],
 			[ 'wifi', this.s.hasWifi ? card('wifi', 'k-wifi', `
-					<div class="td-card-h"><h3>${esc(T('Wi‑Fi 密码', 'Wi-Fi password'))}</h3><a href="${L.url('admin/network/wireless')}#wifi-setting">${esc(T('设置', 'Settings'))}${icon('chev')}</a></div>
+					<div class="td-card-h"><h3>${esc(T('Wi‑Fi 密码', 'Wi-Fi password'))}</h3><a href="${L.url('admin/bingo/wifi')}#wifi-setting">${esc(T('设置', 'Settings'))}${icon('chev')}</a></div>
 					<div id="td-wifi"></div>`) : '' ],
 			[ 'apps', apps.length ? card('apps', 'k-apps', `
 					<div class="td-card-h"><h3>${esc(T('应用', 'Apps'))}</h3><a href="${L.url('admin/apps')}">${esc(T('全部', 'All'))}${icon('chev')}</a></div>

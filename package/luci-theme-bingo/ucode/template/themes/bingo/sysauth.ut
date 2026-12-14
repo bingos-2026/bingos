@@ -45,8 +45,6 @@
 		</label>
 
 		<button class="btn primary" type="submit" id="td-go">{{ T('进入管理后台', 'Sign in') }} <svg class="i" aria-hidden="true"><use href="{{ sprite }}#arrow"></use></svg></button>
-
-		<p class="td-luser" id="td-luser"{% if (custom): %} hidden{% endif %}>{{ T('将以', 'Signing in as') }} <b>{{ user == 'root' ? T('管理员', 'administrator') : entityencode(user) }}</b> {{ T('身份登录', '') }} · <button type="button" id="td-switch">{{ T('换个用户', 'Other user') }}</button></p>
 	</form>
 
 	<div class="td-lfoot">{{ T('BingOS・让 OpenWrt 更易用!', 'BingOS・OpenWrt Made Simple!') }}</div>
@@ -71,14 +69,6 @@
 			eye.setAttribute('aria-label', label);
 			eye.setAttribute('aria-pressed', String(shown));
 			pw.focus();
-		});
-
-		document.getElementById('td-switch').addEventListener('click', function() {
-			document.getElementById('td-ufield').hidden = false;
-			document.getElementById('td-luser').hidden = true;
-			var u = document.getElementById('luci_username');
-			u.value = '';
-			u.focus();
 		});
 
 		form.addEventListener('submit', function() {
