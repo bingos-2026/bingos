@@ -16,14 +16,13 @@ set -e
 TOPD=$(cd "$(dirname "$0")/.." && pwd)
 cd "$TOPD"
 
-# 参数：<mode> [dev] 或 <dev> —— dev=机型（jcg_q20 | tenhot_wr3000k-v2）；--pack-only 时 dev 为第 3 参
+# 参数：<mode> [dev] 或 <dev> —— dev=机型（tenhot_wr3000k-v2）；--pack-only 时 dev 为第 3 参
 case "$1" in
-    jcg_q20|tenhot_wr3000k-v2) MODE=""; DEV="$1" ;;
+    tenhot_wr3000k-v2) MODE=""; DEV="$1" ;;
     *) MODE="$1"; if [ "$MODE" = "--pack-only" ]; then DEV="$3"; else DEV="$2"; fi ;;
 esac
-DEV=${DEV:-jcg_q20}
+DEV=${DEV:-tenhot_wr3000k-v2}
 case "$DEV" in
-    jcg_q20)            TGTDIR=ramips/mt7621;   IMGS="immortalwrt-ramips-mt7621-$DEV-squashfs-factory.bin immortalwrt-ramips-mt7621-$DEV-squashfs-sysupgrade.bin" ;;
     tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="immortalwrt-mediatek-filogic-$DEV-squashfs-sysupgrade.bin immortalwrt-mediatek-filogic-$DEV-squashfs-factory.bin immortalwrt-mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
     *) echo "未知机型: $DEV"; exit 1 ;;
 esac
@@ -78,7 +77,7 @@ if [ "$MODE" != "--pack-only" ]; then
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 fi
 
-# 5) 镜像改名拷贝（20261212 用户定案：只出 WR1811KJ/jcg_q20，不打包 IS503）
+# 5) 镜像改名拷贝（只出当前产品镜像）
 OUT=$TOPD/bin/targets/$TGTDIR
 if [ -d "$OUT" ] && [ "$MODE" != "--no-build" ]; then
     DEST=$TOPD/bin/targets/$TGTDIR/bingos

@@ -65,8 +65,7 @@ function detectMode(network, stas) {
 return view.extend({
 	load() {
 		/* 物理端口自适应（20261213 用户报障修复：lan3 被 ports([lan1,lan2]) 硬编码丢桥）——
-		 * 从 board.json 摸清本机实际端口集，apply 时过滤，WR3000K_V2(lan1-3+wan) 与
-		 * WR1811KJ(lan1-2+wan) 同代码兼容 */
+		 * 从 board.json 摸清本机实际端口集，apply 时过滤（WR3000K_V2 lan1-3+wan 端口自适应）*/
 		return L.resolveDefault(fs.read('/etc/board.json'), null).then((txt) => {
 			try {
 				const bn = (JSON.parse(txt || '{}').network || {});
