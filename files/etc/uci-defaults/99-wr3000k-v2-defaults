@@ -1,6 +1,34 @@
 #!/bin/sh
-# WR1811KJ (JCG Q20) 出厂默认配置：WiFi 默认开启 + root 密码
-# LAN 默认 192.168.1.1 由 base-files board.d 提供，此处不重复设置。
+# WR3000K_V2 (Tenhot) 出厂默认配置：
+#   1) 品牌/厂商定制文案：侧栏品牌 BingOS、uhttpd 证书 CN
+#   2) WiFi 默认开启 + root 密码 / LAN 地址
+#   3) VPN 客户端守护进程不出厂自启
+#
+# 【型号 guard】本文件位于构建树全局 files/，会被塞进本分支所有机型镜像。
+# 历史事故：本文件原名 99-wr1811kj-defaults（WR1811KJ/JCG Q20 专用），
+# 分支从 WR1811KJ 迁出后未改名，导致 WR3000K_V2 镜像内也带着它一起跑
+# （实测 BingOS_WR_V202612141301 的 squashfs 里确实存在）。
+# 故顶部硬性按 /tmp/sysinfo/model 过滤：型号不符直接退出，绝不产生副作用。
+MODEL="$(cat /tmp/sysinfo/model 2>/dev/null)"
+case "$MODEL" in
+	*WR3000K_V2*) ;;
+	*) exit 0 ;;
+esac
+
+# ---- 品牌文案：侧栏显示 BingOS ----
+# 主题包 41_luci-bingo-brand 会先写入上游默认 'Immortalwrt'（该脚本在 uci-defaults
+# 排序中先于本文件执行），此处覆盖。仅当为空或仍是上游默认值时才写，
+# 不覆盖用户后续在「系统设置」里自定义的品牌文案。
+case "$(uci -q get bingo.main.brand)" in
+	""|Immortalwrt|ImmortalWrt)
+		uci -q set bingo.main.brand='BingOS'
+		uci -q commit bingo
+	;;
+esac
+
+# ---- uhttpd 自签证书 CN（浏览器告警里的名字，属厂商文案） ----
+uci -q set uhttpd.defaults.commonname='BingOS'
+uci -q commit uhttpd
 
 # ---- root 密码：admin（首次启动写入 shadow，之后本脚本删除自身） ----
 HASH='$6$oN20AgVwENVEAVi2$.yI7y6SMbsr92n7Z9YJ2liUyLAFxd8fs9aRbMpVmSTAOZ0XUD6IfZLGg5y.m0TbD8ozxRrzqe7ntf4OQ1r.tn0'
