@@ -12,12 +12,12 @@
 
 const ZH = /^zh/i.test(document.documentElement.getAttribute('lang') || '');
 const T = (zh, en) => ZH ? zh : en;
-const SPRITE = '/luci-static/bingo/icons.svg?v=20261215dn';
+const SPRITE = '/luci-static/bingo/icons.svg?v=20261215do';
 /* 主题打包版本（Bingo_V<yyyyMMddHHMM>）：bingo-pack.sh 打包时 sed 注入、打包后还原为 Bingo_V0 模板 */
 const BUILD = 'Bingo_V0';
 /* 主题版本号 Bingo-V<pkgver>-r<release>：随 PKG_RELEASE bump 同步改（luci.mk 空 Build/Compile
  * 会覆盖 Makefile 注入，故源文件直写，r100 用户定案 Bingo-V1.0.21-rXX 格式总览展示） */
-const THEME_VER = 'Bingo-V1.0.21-r133';
+const THEME_VER = 'Bingo-V1.0.21-r134';
 const ACTIVE = /\/bingo$/.test(L.env.media || '');
 
 const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section' ], expect: { values: {} } });
@@ -115,7 +115,7 @@ const GROUPS = [
 	  prefix: [ 'admin/network' ] },
 	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/wifi', 'admin/bingo/relay', 'admin/bingo/iot', 'admin/bingo/guest', 'admin/bingo/parent' ],
 	  more: [ 'admin/bingo/acl', 'admin/bingo/spectrum' ] },
-	{ id: 'advanced', icon: 'sliders', label: T('高级', 'Advanced'), pages: [ 'admin/bingo/advpf', 'admin/bingo/advdmz', 'admin/bingo/advupnp', 'admin/bingo/advddns', 'admin/bingo/advqos', 'admin/bingo/accel' ] },
+	{ id: 'advanced', icon: 'sliders', label: T('高级', 'Advanced'), pages: [ 'admin/bingo/advpf', 'admin/bingo/advdmz', 'admin/bingo/advupnp', 'admin/bingo/advddns', 'admin/bingo/advqos', 'admin/bingo/accel', 'admin/system/leds' ] },
 	{ id: 'security', icon: 'shield', label: T('安全', 'Security'),
 	  pages: [ 'admin/bingo/secmgmt', 'admin/bingo/nattype', 'admin/bingo/secdns', 'admin/bingo/secipmac', 'admin/bingo/securl', 'admin/bingo/secfw' ] },
 	{ id: 'apps', icon: 'grid', label: T('应用', 'Apps'), mob: false,
@@ -126,7 +126,7 @@ const GROUPS = [
 	/* more 中已隐藏：admin/system/mounts（挂载点，普通用户用不到） */
 	/* more 收敛 ≤6（20261130）：status/dashboard 与 dashboard 重复、processes 低频，移出显式清单（prefix 兜底仍在） */
 	  more: [ 'admin/bingo/logs', 'admin/dashboard', 'admin/status/realtime/load', 'admin/status/realtime/connections', 'admin/status/realtime/bandwidth', 'admin/status/realtime/wireless',
-	          'admin/system/leds', 'admin/system/crontab', 'admin/system/startup' ],
+	          'admin/system/crontab', 'admin/system/startup' ],
 	  prefix: [ 'admin/system', 'admin/status' ], own: true }
 ];
 
@@ -150,7 +150,9 @@ const HIDDEN = { 'admin/network/network': 1, 'admin/network/dhcp': 1, 'admin/net
 	/* 原生重启页被系统组重启子页（admin/bingo/reboot，含定时重启）替代 */
 	'admin/system/reboot': 1, 'admin/system/appearance': 1, 'admin/system/flash': 1,
 	'admin/status/logs': 1, 'admin/status/syslog': 1, 'admin/status/dmesg': 1,
-	'admin/status/iptables': 1 };
+	'admin/status/iptables': 1, 'admin/status/nftables': 1,
+	/* 原生防火墙状态页（nftables/iptables 双版本）已由安全组防火墙页覆盖，导航隐藏（20261214） */
+};
 
 function own(node) {
 	const a = (node && node.action) || {}, path = a.path || '';
