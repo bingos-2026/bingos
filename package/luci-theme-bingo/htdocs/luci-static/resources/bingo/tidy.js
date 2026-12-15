@@ -123,6 +123,12 @@ function scan(view) {
 		if (cpu) parts.push(`CPU ${cpu[1]}℃`);
 		if (uniq.length) parts.push(`Wi-Fi ${uniq.join(' / ')}℃`);
 		if (parts.length) c[1].textContent = parts.join(' · ');
+		/* 最高温度 ≥75℃：值标橙 + 一句提示（色 + 文字双重编码，不只靠颜色） */
+		const maxT = Math.max(0, ...parts.join(' ').match(/[\d.]+/g)?.map(Number) || []);
+		if (maxT >= 75) {
+			c[1].classList.add('td-hot');
+			c[1].title = T('温度偏高：检查散热与摆放位置', 'Running hot — check airflow and placement');
+		}
 	});
 
 	/* 中文环境下把「13h 3m 29s」「2d 4h」换成人话；英文环境不动 */
@@ -156,111 +162,159 @@ function scan(view) {
 	const hasTitle = (s, list) => list.some(t => titleOf(s).startsWith(t));
 	const secs = () => [ ...view.querySelectorAll('.cbi-section') ];
 	const netSec = secs().find(s => hasTitle(s, [ ...words([ 'Network' ]) ]));
-	const portSec = secs().find(s => hasTitle(s, [ ...words([ 'Port status' ]) ]));
 
-	/* ---- 网络卡片：按「互联网 / 局域网」分组，逐个接口给详细状态 ----
-	 * 接口清单走 network.interface dump（状态页 ACL 允许，真机实测可读）；
-	 * 物理网口是否插线 / 速率 / 收发 从 stock 的 .ifacebox 里取——dump 里没有链路层细节。
-	 * 网口可能在接口清单之后才渲染出来，所以每次 scan 都重建一次（幂等，代价可忽略）。 */
 	if (netSec) {
 		const body = netSec.querySelector(':scope > div') || netSec.lastElementChild;
 
 		if (body) {
-			/* 1) 物理网口：不按区块标题找，直接认 ifacebox 头上的 lanN / wan——端口块渲染时机不确定 */
-			const ports = [];
-			view.querySelectorAll('.ifacebox').forEach(box => {
-				const raw = ((box.querySelector('.ifacebox-head') || {}).textContent || '').trim().split(/\s+/)[0];
-				if (!/^(lan\d+|wan)$/i.test(raw)) return;
-				const txt = (box.textContent || '').replace(/\s+/g, ' ').trim();
-				const m = /^lan(\d+)$/i.exec(raw);
-				const speed = ((box.querySelector('.ifacebox-body') || {}).textContent || '').match(/[\d.]+\s*[GMT]b(?:it\/s|ps|E)?/);
-				const io = txt.match(/▲\s*[\d.]+\s*[KMGT]?i?B\s*▼\s*[\d.]+\s*[KMGT]?i?B/);
-				ports.push({
-					name: m ? 'LAN ' + m[1] : T('WAN 网口', 'WAN port'),
-					wan: /^wan$/i.test(raw),
-					up: !/未连接|未接网线|Unplugged|Disconnected/i.test(txt),
-					speed: speed ? speed[0].trim() : '',
-					io: io ? io[0].replace(/\s+/g, ' ').trim() : ''
-				});
-			});
-			if (portSec) portSec.remove();
-
 			const CONN = {
-				dhcp: T('自动获取地址', 'Automatic (DHCP)'), static: T('固定地址', 'Static'),
+				dhcp: T('自动获取地址', 'Automatic (DHCP)'), static: T('静态 IP', 'Static IP'),
 				pppoe: T('宽带拨号', 'PPPoE'), none: T('未配置', 'Not configured')
 			};
+			const title = n => /^wan$/i.test(n) ? 'WAN' : /^lan(\d+)$/i.test(n) ? 'LAN ' + n.replace(/^lan/i, '') : n.toUpperCase();
 			const pretty = n => /^lan$/i.test(n) ? T('局域网', 'LAN')
 				: /^guest$/i.test(n) ? T('访客网络', 'Guest')
 					: /^iot/i.test(n) ? T('智能设备', 'IoT')
 						: /^wan6$/i.test(n) ? 'IPv6' : n.toUpperCase();
-			const span = s => {
+			const dur = s => {
 				s = Math.max(0, Math.floor(+s || 0));
 				const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
 				return [ d ? `${d} 天` : '', h ? `${h} 小时` : '', (m || (!d && !h)) ? `${m} 分` : '' ].filter(Boolean).join(' ');
 			};
+			const bytes = n => {
+				n = +n || 0;
+				if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GiB';
+				if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MiB';
+				if (n >= 1024) return (n / 1024).toFixed(0) + ' KiB';
+				return n + ' B';
+			};
+			const rate = sp => {
+				if (!sp) return '';
+				const m = /^(\d+)\s*([MHG]?)[FH]?$/i.exec(String(sp).trim());
+				if (!m) return String(sp);
+				const n = m[1] + ' Mbps';
+				const dup = /F$/i.test(sp) ? T('全双工', 'full duplex') : /H$/i.test(sp) ? T('半双工', 'half duplex') : '';
+				return dup ? `${n} ${dup}` : n;
+			};
 
-			const row = o => E('div', { class: 'td-net-row' + (o.up ? ' up' : ' off') }, [
+			const rowEl = o => E('div', { class: 'td-net-row' + (o.up ? ' up' : ' off') + ' open', 'data-k': o.key || '' }, [
 				E('i', { class: 'td-led' }),
 				E('div', {}, [
-					E('dt', {}, [ o.name, o.speed ? E('em', {}, [ o.speed ]) : '' ]),
+					E('dt', {}, [ o.name, o.tag ? E('em', {}, [ o.tag ]) : '' ]),
 					E('dd', {}, [ o.detail ])
 				]),
 				E('span', { class: 'td-io' }, [ o.io || '' ])
 			]);
+			const tileEl = p => E('button', {
+				type: 'button', class: 'td-porttile' + (p.carrier ? ' up' : ' off'),
+				'data-k': p.name, 'aria-expanded': 'true',
+				title: p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged')
+			}, [
+				E('img', { src: `/luci-static/resources/icons/port_${p.carrier ? 'up' : 'down'}.svg`, alt: '' }),
+				E('span', {}, [ p.title ]),
+				E('i', { class: 'td-led' })
+			]);
 
-			const paint = ifs => {
+			const paint = (ifs, ports) => {
 				if (!body.isConnected) return;
-				const isLan = i => /^br-/.test(i.dev || '') || /^(lan|guest|iot)/i.test(i.name);
-				const wan = ifs.filter(i => i.name != 'loopback' && !isLan(i));
+				const portOf = i => ports.find(p => p.name == (i.l3_device || i.device) || p.name == i.device);
+				const isLan = i => /^br-/.test(i.l3_device || i.device || '') || /^(lan|guest|iot)/i.test(i.interface);
+				const wan = ifs.filter(i => i.interface != 'loopback' && !isLan(i));
 				const lan = ifs.filter(isLan);
+				const wanPorts = ports.filter(p => p.role == 'wan' || /^wan/i.test(p.name));
+				const lanPorts = ports.filter(p => (p.role == 'lan' || /^lan\d+/i.test(p.name)) && p.role != 'wan');
 
-				const wanRows = wan.map(i => ({
-					name: pretty(i.name), up: !!i.up,
-					detail: [ i.up ? T('已连接', 'Connected') : T('未连接', 'Disconnected'),
-						CONN[i.proto] || i.proto, (i.addr || [])[0] || '',
-						i.up ? span(i.uptime) : '' ].filter(Boolean).join(' · ')
-				})).concat(ports.filter(p => p.wan).map(p => ({
-					name: p.name, up: p.up, speed: p.speed, io: p.io,
-					detail: p.up ? T('已连接', 'Connected') : T('未接网线', 'Unplugged')
-				})));
+				const ifaceRow = i => {
+					const p = portOf(i);
+					return {
+						key: p ? p.name : '', name: pretty(i.interface), up: !!i.up,
+						tag: p && p.speed ? rate(p.speed) : '',
+						detail: [ i.up ? T('已连接', 'Connected') : T('未连接', 'Disconnected'),
+							CONN[i.proto] || i.proto, (i.addr || [])[0] || '',
+							i.up && i.uptime ? dur(i.uptime) : '' ].filter(Boolean).join(' · '),
+						io: p && p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : ''
+					};
+				};
+				const portRow = p => ({
+					key: p.name, name: p.title, up: p.carrier,
+					tag: p.speed ? rate(p.speed) : '',
+					detail: p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged'),
+					io: p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : ''
+				});
 
-				const lanRows = lan.map(i => ({
-					name: pretty(i.name), up: !!i.up,
-					detail: [ (i.addr || [])[0] || '', i.up ? '' : T('未连接', 'Disconnected') ]
-						.filter(Boolean).join(' · ') || T('已连接', 'Connected')
-				})).concat(ports.filter(p => !p.wan).map(p => ({
-					name: p.name, up: p.up, speed: p.speed, io: p.io,
-					detail: p.up ? T('已连接', 'Connected') : T('未接网线', 'Unplugged')
-				})));
-
-				const grp = (title, rows) => rows.length ? E('div', { class: 'td-net-grp' }, [
-					E('h4', { class: 'td-net-h' }, [ title ]),
-					...rows.map(row)
-				]) : '';
-
-				/* stock 表格里的「活动连接」压成一行脚注，其余并入上面的分组 */
 				const table = body.querySelector('.table');
 				const num = table ? (table.textContent.replace(/\s+/g, ' ').match(/(\d+)\s*\/\s*[\d.]+\s*[KMG]?/) || [])[0] : '';
+				/* 概览卡片的「当前连接数」要用它，页面顶部那块在下面才建，所以先存到共享对象 */
+				W.conns = (String(num).match(/^\d+/) || [])[0] || '';
 				if (table) table.remove();
-
 				const old = body.querySelector('.td-net');
 				if (old) old.remove();
 
-				body.appendChild(E('div', { class: 'td-net' }, [
-					grp(T('互联网', 'Internet'), wanRows),
-					grp(T('局域网', 'LAN'), lanRows),
-					num ? E('p', { class: 'td-net-foot' }, [ T('活动连接 ', 'Connections ') + num ]) : ''
-				]));
+				const allTiles = [ ...wanPorts, ...lanPorts ];
+				const wrap = E('div', { class: 'td-net' }, []);
+				if (allTiles.length) {
+					wrap.appendChild(E('div', { class: 'td-net-legend' }, [
+						E('i', { class: 'td-led ok' }), E('span', {}, [ T('已连接', 'Connected') ]),
+						E('i', { class: 'td-led' }), E('span', {}, [ T('未连接', 'Not connected') ])
+					]));
+					wrap.appendChild(E('div', { class: 'td-portstrip' }, allTiles.map(tileEl)));
+				}
+
+				const wanRows = wan.length ? wan.map(ifaceRow) : wanPorts.map(portRow);
+				const lanRows = lan.map(ifaceRow).concat(lanPorts.map(portRow));
+				const rowsHost = E('div', { class: 'td-net-rows' }, []);
+				[ [ 'wan', wanRows ], [ 'lan', lanRows ] ].forEach(([ k, list ], idx) => {
+					if (!list.length) return;
+					rowsHost.appendChild(E('h4', { class: 'td-net-h' }, [ k == 'wan' ? T('互联网', 'Internet') : T('局域网', 'LAN') ]));
+					list.forEach(r => rowsHost.appendChild(rowEl(r)));
+				});
+				wrap.appendChild(rowsHost);
+				if (num) wrap.appendChild(E('p', { class: 'td-net-foot' }, [ T('活动连接 ', 'Connections ') + num ]));
+
+				/* 点端口图标：展开/收起对应接口的详情行 */
+				wrap.addEventListener('click', ev => {
+					const b = ev.target.closest('.td-porttile');
+					if (!b) return;
+					const k = b.getAttribute('data-k');
+					const rows = [ ...rowsHost.querySelectorAll(`.td-net-row[data-k="${k}"]`) ];
+					const open = b.getAttribute('aria-expanded') !== 'false';
+					b.setAttribute('aria-expanded', open ? 'false' : 'true');
+					rows.forEach(r => r.classList.toggle('open', !open));
+				});
+
+				body.appendChild(wrap);
+			};
+
+			/* 面板口清单：luci.getBuiltinEthernetPorts（nexus 已把端口块改用它，ACL 也按它收敛）
+			 * → DOM 兜底；每个口再问 network.device status 拿插线/速率/双工/收发 */
+			const listPorts = () => {
+				const domNames = [ ...view.querySelectorAll('.ifacebox') ]
+					.map(b => ((b.querySelector('.ifacebox-head') || {}).textContent || '').trim().split(/\s+/)[0])
+					.filter(n => /^(lan\d+|wan)$/i.test(n));
+				const builtin = L.rpc.declare({ object: 'luci', method: 'getBuiltinEthernetPorts' });
+				return L.resolveDefault(builtin(), {}).then(r => {
+					const list = ((r && r.result) || [])
+						.map(p => ({ name: p.device, role: p.role }))
+						.filter(p => p.name && /^(lan\d+|wan)$/i.test(p.name));
+					const use = list.length ? list : domNames.map(n => ({ name: n, role: /^wan/i.test(n) ? 'wan' : 'lan' }));
+					if (!use.length) return [];
+					const st = L.rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+					return Promise.all(use.map(p => L.resolveDefault(st(p.name), {}).then(s => ({
+						name: p.name, role: p.role, title: title(p.name),
+						carrier: !!s.carrier, speed: s.speed || '',
+						rx: (s.statistics || {}).rx_bytes, tx: (s.statistics || {}).tx_bytes
+					}))));
+				});
 			};
 
 			const call = L.rpc.declare({ object: 'network.interface', method: 'dump' });
-			L.resolveDefault(call(), {}).then(r => {
+			Promise.all([ L.resolveDefault(call(), {}), listPorts() ]).then(([ r, ports ]) => {
 				paint((r.interface || []).map(i => ({
-					name: i.interface, up: i.up, proto: i.proto,
-					dev: i.l3_device || i.device,
+					interface: i.interface, up: i.up, proto: i.proto,
+					device: i.device, l3_device: i.l3_device,
 					addr: (i['ipv4-address'] || []).map(a => `${a.address}/${a.mask}`),
 					uptime: i.uptime
-				})));
+				})), ports || []);
 			});
 		}
 	}
@@ -300,25 +354,58 @@ function scan(view) {
 		}
 	}
 
-	/* ---- 温度 ≥75℃ 时值本身变色 + 悬停提示（双重编码，不只靠颜色） ---- */
+	/* ---- 状态页重构（参考竞品「接口状态」）：设备概览三数 + 接口逐个详情 ----
+	 * 概览数据全部来自页面已有区块（CPU 行 / 内存进度条）+ 在线设备数（td.clients）；
+	 * 接口详情：network.interface dump（联网方式/IP/连接时间）+ network.device status（速率/双工/收发）。 */
 	{
-		const rows = {};
-		view.querySelectorAll('.tr').forEach(tr => {
-			if (tr.children.length == 2) rows[tr.children[0].textContent.trim()] = tr.children[1];
-		});
+		const ovwHost = view;
+		const statOf = (re) => {
+			const row = [ ...view.querySelectorAll('.tr') ].find(tr => tr.children.length == 2 && re.test(tr.children[0].textContent.trim()));
+			return row ? row.children[1].textContent.trim() : '';
+		};
+		const cpuTxt = statOf(/CPU\s*使用率|CPU usage/i);
+		const pb = view.querySelector('.cbi-progressbar[title]');
+		const memUsed = pb ? parseInt((/\((\d+)%\)/.exec(pb.getAttribute('title')) || [])[1], 10) : NaN;
+		const upTxt = statOf(/已运行时长|Uptime/i);
 
-		const tCell = rows[T('温度', 'Temperature')];
-		if (tCell) {
-			const temps = [ ...tCell.textContent.matchAll(/([\d.]+)\s*(?:℃|°C)/g) ].map(m => parseFloat(m[1]));
-			const tMax = temps.length ? Math.max(...temps) : 0;
-			if (tMax >= 75) {
-				tCell.classList.add('td-hot');
-				tCell.title = T('温度偏高：检查散热与摆放位置', 'Running hot — check airflow and placement');
-			}
-		}
+		const buildOvw = online => {
+			if (!ovwHost.isConnected || view.querySelector('#td-ovw')) return;
+			const cell = (num, label, cls) => E('div', { class: 'td-ovw-i' + (cls ? ' ' + cls : '') }, [
+				E('b', {}, [ num ]), E('span', {}, [ label ])
+			]);
+			view.insertBefore(
+				E('div', { class: 'td-ovw', id: 'td-ovw' }, [
+					cell(cpuTxt || '—', T('CPU 使用率', 'CPU')),
+					cell(isNaN(memUsed) ? '—' : (100 - memUsed) + '%', T('剩余内存', 'Free memory')),
+					cell(W.conns || '—', T('当前连接数', 'Connections')),
+					cell(online == null ? '—' : String(online), T('在线设备', 'Online'))
+				]),
+				view.firstChild
+			);
+
+			/* 设备 MAC：从 br-lan 的 device status 取（主线 ACL 允许）；拿不到就不加这一行 */
+			const devStatus = L.rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+			L.resolveDefault(devStatus('br-lan'), {}).then(d => {
+				const mac = d && d.macaddr;
+				const sys = [ ...view.querySelectorAll('.cbi-section') ]
+					.find(s => /^(系统|System)/.test((((s.querySelector('h3,h2') || {}).textContent) || '').trim()));
+				const table = sys && sys.querySelector('.table');
+				if (!mac || !table || table.querySelector('.td-mac-row')) return;
+				table.appendChild(E('tr', { class: 'tr td-mac-row' }, [
+					E('td', { class: 'td left', width: '33%' }, [ T('设备 MAC', 'MAC address') ]),
+					E('td', { class: 'td left' }, [ mac ])
+				]));
+			});
+			if (upTxt) view.querySelector('#td-ovw').setAttribute('title', T('已运行 ', 'Up ') + upTxt);
+		};
+
+		/* 在线设备数：clients() 需要接口/租约数据，失败就不显示数字 */
+		L.resolveDefault(Promise.resolve().then(() => td.clients()), null).then(list => buildOvw(list ? list.length : null))
+			.catch(() => buildOvw(null));
+		buildOvw(null);
 	}
 
-	/* device tables (clients, leases): MAC / DUID columns, host suffixes and addresses, Wi-Fi rate details, noise.
+		/* device tables (clients, leases): MAC / DUID columns, host suffixes and addresses, Wi-Fi rate details, noise.
 	 * Tables without a host column (neighbours, device config) are about those addresses, so they stay. */
 	const named = new Set([ ...view.querySelectorAll('.th') ].filter(th => w.host.has(th.textContent.trim())).map(th => th.closest('.table')));
 	view.querySelectorAll('.th').forEach(th => named.has(th.closest('.table')) && w.col.has(th.textContent.trim()) ? mark(hide(th)) : mark(fold(th, w.noise)));
