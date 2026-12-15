@@ -520,9 +520,13 @@ local function wifi_profile()
 	-- cursor:get(conf, sec) 返回的是 section type 字符串非选项表（真机实锤）——逐选项读取
 	local roam_r = cursor:get("wacd", "roaming", "ieee80211r")
 	local roam_k = cursor:get("wacd", "roaming", "ieee80211k")
+	local roam_v = cursor:get("wacd", "roaming", "ieee80211v")
 	prof.roaming = {
 		ieee80211r = { enabled = roam_r == "1" },
 		ieee80211k = { enabled = roam_k == "1" },
+		-- P3（追加需求）：11v——mtwifi_cfg 新增 ieee80211v→dat Dot11vMbssid 映射（ko 内已有
+		-- PeerWNM/BTM 实现仅缺 uci→dat 通道）；默认关（0）= 现网行为
+		ieee80211v = { enabled = roam_v == "1" },
 	}
 	-- P3（有线网络域，方案 §2.3 双 VLAN 架构 v2）：管理面 mgmt（proto/vlan，uci wacd.network
 	-- mgmt_proto/mgmt_vlan，默认 dhcp/1=现网 untag 兼容）+ 业务 VLAN 映射 service（交换机纯透传，
@@ -596,7 +600,7 @@ local roam_store_last, roam_store_ts = nil, 0
 local function roaming_store(roam)
 	if type(roam) ~= "table" then return end
 	if (os.time() - roam_store_ts) < 120 then return end
-	local raw = cjson.encode({ version = 1, ieee80211r = roam.ieee80211r, ieee80211k = roam.ieee80211k })
+	local raw = cjson.encode({ version = 1, ieee80211r = roam.ieee80211r, ieee80211k = roam.ieee80211k, ieee80211v = roam.ieee80211v })
 	if raw == roam_store_last then roam_store_ts = os.time(); return end
 	local tmp = PROFILE_DIR .. "/roaming.json.tmp"
 	writef(tmp, raw)
