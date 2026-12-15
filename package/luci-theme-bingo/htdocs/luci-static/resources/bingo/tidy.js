@@ -151,57 +151,122 @@ function scan(view) {
 		if (m) el.textContent = BAND[[ , '2g', '5g', '6g' ][+m[1]] || '2g'];
 	});
 
-	/* ---- 端口状态并进「网络」，用主题既有的瓦片语言（.td-port：LED + 口名 + 详情），
-	 *      DHCP 租约块删掉——设备页里有完整列表，这里不再重复一整块 ---- */
+	/* 区块标题与查找工具（网络卡片 / DHCP 租约 / 无线用途共用） */
 	const titleOf = s => ((s.querySelector('h3,h2,legend') || {}).textContent || '').trim();
 	const hasTitle = (s, list) => list.some(t => titleOf(s).startsWith(t));
 	const secs = () => [ ...view.querySelectorAll('.cbi-section') ];
-	const netTitle = [ ...words([ 'Network' ]) ];
-	const portTitle = [ ...words([ 'Port status' ]) ];
-	const leaseTitle = [ ...words([ 'DHCP Leases' ]) ];
+	const netSec = secs().find(s => hasTitle(s, [ ...words([ 'Network' ]) ]));
+	const portSec = secs().find(s => hasTitle(s, [ ...words([ 'Port status' ]) ]));
 
-	const netSec = secs().find(s => hasTitle(s, netTitle));
-	const portSec = secs().find(s => hasTitle(s, portTitle));
-
-	if (netSec && portSec) {
+	/* ---- 网络卡片：按「互联网 / 局域网」分组，逐个接口给详细状态 ----
+	 * 接口清单走 network.interface dump（状态页 ACL 允许，真机实测可读）；
+	 * 物理网口是否插线 / 速率 / 收发 从 stock 的 .ifacebox 里取——dump 里没有链路层细节。
+	 * 网口可能在接口清单之后才渲染出来，所以每次 scan 都重建一次（幂等，代价可忽略）。 */
+	if (netSec) {
 		const body = netSec.querySelector(':scope > div') || netSec.lastElementChild;
-		const tiles = [];
 
-		portSec.querySelectorAll('.ifacebox').forEach(box => {
-			const txt = (box.textContent || '').replace(/\s+/g, ' ').trim();
-			const raw = ((box.querySelector('.ifacebox-head') || {}).textContent || '').trim().split(/\s+/)[0];
-			const m = /^lan(\d+)$/.exec(raw);
-			const name = m ? 'LAN ' + m[1] : (/^wan$/i.test(raw) ? 'WAN' : raw);
-			const up = !/未连接|未接网线|Unplugged|Disconnected/i.test(txt);
-			const speed = ((box.querySelector('.ifacebox-body') || {}).textContent || '').match(/[\d.]+\s*[GMT]b(?:it\/s|ps|E)?/);
-			/* 只取「▲ 16.5 MiB ▼ 3.6 MiB」，不加边界会把后面整段计数器(在 tooltip 里)一起吞掉 */
-			const io = txt.match(/▲\s*[\d.]+\s*[KMGT]?i?B\s*▼\s*[\d.]+\s*[KMGT]?i?B/);
-			tiles.push({
-				name, up,
-				detail: up ? [ speed && speed[0].trim(), io && io[0].trim() ]
-					.filter(Boolean).join(' · ') || T('已连接', 'Connected')
-					: T('未接网线', 'Unplugged')
+		if (body) {
+			/* 1) 物理网口：不按区块标题找，直接认 ifacebox 头上的 lanN / wan——端口块渲染时机不确定 */
+			const ports = [];
+			view.querySelectorAll('.ifacebox').forEach(box => {
+				const raw = ((box.querySelector('.ifacebox-head') || {}).textContent || '').trim().split(/\s+/)[0];
+				if (!/^(lan\d+|wan)$/i.test(raw)) return;
+				const txt = (box.textContent || '').replace(/\s+/g, ' ').trim();
+				const m = /^lan(\d+)$/i.exec(raw);
+				const speed = ((box.querySelector('.ifacebox-body') || {}).textContent || '').match(/[\d.]+\s*[GMT]b(?:it\/s|ps|E)?/);
+				const io = txt.match(/▲\s*[\d.]+\s*[KMGT]?i?B\s*▼\s*[\d.]+\s*[KMGT]?i?B/);
+				ports.push({
+					name: m ? 'LAN ' + m[1] : T('WAN 网口', 'WAN port'),
+					wan: /^wan$/i.test(raw),
+					up: !/未连接|未接网线|Unplugged|Disconnected/i.test(txt),
+					speed: speed ? speed[0].trim() : '',
+					io: io ? io[0].replace(/\s+/g, ' ').trim() : ''
+				});
 			});
-		});
+			if (portSec) portSec.remove();
 
-		if (tiles.length && body) {
-			const inUse = tiles.filter(t => t.up).length;
-			body.appendChild(E('div', { class: 'td-portsub' }, [
-				E('span', {}, [ T('端口', 'Ports') ]),
-				E('em', {}, [ T(`${inUse} / ${tiles.length} 已接网线`, `${inUse} of ${tiles.length} in use`) ])
-			]));
-			body.appendChild(E('div', { class: 'td-netports' }, tiles.map(t =>
-				E('div', { class: 'td-port' + (t.up ? ' up' : ' off') }, [
-					E('i', { class: 'td-led' }),
-					E('div', {}, [ E('dt', {}, [ t.name ]), E('dd', {}, [ t.detail ]) ])
-				])
-			)));
-			portSec.remove();
+			const CONN = {
+				dhcp: T('自动获取地址', 'Automatic (DHCP)'), static: T('固定地址', 'Static'),
+				pppoe: T('宽带拨号', 'PPPoE'), none: T('未配置', 'Not configured')
+			};
+			const pretty = n => /^lan$/i.test(n) ? T('局域网', 'LAN')
+				: /^guest$/i.test(n) ? T('访客网络', 'Guest')
+					: /^iot/i.test(n) ? T('智能设备', 'IoT')
+						: /^wan6$/i.test(n) ? 'IPv6' : n.toUpperCase();
+			const span = s => {
+				s = Math.max(0, Math.floor(+s || 0));
+				const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+				return [ d ? `${d} 天` : '', h ? `${h} 小时` : '', (m || (!d && !h)) ? `${m} 分` : '' ].filter(Boolean).join(' ');
+			};
+
+			const row = o => E('div', { class: 'td-net-row' + (o.up ? ' up' : ' off') }, [
+				E('i', { class: 'td-led' }),
+				E('div', {}, [
+					E('dt', {}, [ o.name, o.speed ? E('em', {}, [ o.speed ]) : '' ]),
+					E('dd', {}, [ o.detail ])
+				]),
+				E('span', { class: 'td-io' }, [ o.io || '' ])
+			]);
+
+			const paint = ifs => {
+				if (!body.isConnected) return;
+				const isLan = i => /^br-/.test(i.dev || '') || /^(lan|guest|iot)/i.test(i.name);
+				const wan = ifs.filter(i => i.name != 'loopback' && !isLan(i));
+				const lan = ifs.filter(isLan);
+
+				const wanRows = wan.map(i => ({
+					name: pretty(i.name), up: !!i.up,
+					detail: [ i.up ? T('已连接', 'Connected') : T('未连接', 'Disconnected'),
+						CONN[i.proto] || i.proto, (i.addr || [])[0] || '',
+						i.up ? span(i.uptime) : '' ].filter(Boolean).join(' · ')
+				})).concat(ports.filter(p => p.wan).map(p => ({
+					name: p.name, up: p.up, speed: p.speed, io: p.io,
+					detail: p.up ? T('已连接', 'Connected') : T('未接网线', 'Unplugged')
+				})));
+
+				const lanRows = lan.map(i => ({
+					name: pretty(i.name), up: !!i.up,
+					detail: [ (i.addr || [])[0] || '', i.up ? '' : T('未连接', 'Disconnected') ]
+						.filter(Boolean).join(' · ') || T('已连接', 'Connected')
+				})).concat(ports.filter(p => !p.wan).map(p => ({
+					name: p.name, up: p.up, speed: p.speed, io: p.io,
+					detail: p.up ? T('已连接', 'Connected') : T('未接网线', 'Unplugged')
+				})));
+
+				const grp = (title, rows) => rows.length ? E('div', { class: 'td-net-grp' }, [
+					E('h4', { class: 'td-net-h' }, [ title ]),
+					...rows.map(row)
+				]) : '';
+
+				/* stock 表格里的「活动连接」压成一行脚注，其余并入上面的分组 */
+				const table = body.querySelector('.table');
+				const num = table ? (table.textContent.replace(/\s+/g, ' ').match(/(\d+)\s*\/\s*[\d.]+\s*[KMG]?/) || [])[0] : '';
+				if (table) table.remove();
+
+				const old = body.querySelector('.td-net');
+				if (old) old.remove();
+
+				body.appendChild(E('div', { class: 'td-net' }, [
+					grp(T('互联网', 'Internet'), wanRows),
+					grp(T('局域网', 'LAN'), lanRows),
+					num ? E('p', { class: 'td-net-foot' }, [ T('活动连接 ', 'Connections ') + num ]) : ''
+				]));
+			};
+
+			const call = L.rpc.declare({ object: 'network.interface', method: 'dump' });
+			L.resolveDefault(call(), {}).then(r => {
+				paint((r.interface || []).map(i => ({
+					name: i.interface, up: i.up, proto: i.proto,
+					dev: i.l3_device || i.device,
+					addr: (i['ipv4-address'] || []).map(a => `${a.address}/${a.mask}`),
+					uptime: i.uptime
+				})));
+			});
 		}
 	}
 
 	/* 已分配的 DHCP 租约：设备页有完整列表，状态页不再重复 */
-	secs().filter(s => hasTitle(s, leaseTitle)).forEach(s => s.remove());
+	secs().filter(s => /租约|Lease/i.test(titleOf(s))).forEach(s => s.remove());
 
 	/* ---- 每个无线接口用小字标注用途：家庭用户看的是「这条 Wi-Fi 干什么用的」 ---- */
 	{

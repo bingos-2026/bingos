@@ -638,27 +638,22 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-sec:not(.td-open) .ifacebadge[data-ssid]::after{content:attr(data-ssid)}
 .td-sec-h{display:flex;align-items:center;gap:8px}
 .td-detail{margin-left:auto;display:inline-flex;align-items:center;gap:2px;height:28px;padding:0 4px 0 8px;border:0;border-radius:10px;background:none;color:var(--ink-3);font:500 12.5px/1 var(--sans);cursor:pointer;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
-/* 端口并进「网络」块：分隔标题 + 主题既有瓦片语言（.td-port），不新造视觉 */
-.td-portsub{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
-  margin:18px 0 10px;padding-top:14px;border-top:1px solid var(--line-soft);
-  font-size:var(--fs-sm);color:var(--ink-3)}
-.td-portsub em{font-style:normal}
-.td-netports{display:flex;flex-wrap:wrap;gap:8px;margin:0}
-/* 这里比首页宽一点：状态页要放得下「速率 · 收发流量」 */
-.td-netports .td-port{flex:1 1 150px;min-width:150px}
-/* 瓦片里的文字必须能被截断，否则长串会把整块撑出屏幕 */
-.td-netports .td-port>div{min-width:0}
-.td-netports .td-port dt,.td-netports .td-port dd{max-width:100%}
+/* 网络卡片：按「互联网 / 局域网」分组，逐接口列出详细状态 */
+.td-net-grp+.td-net-grp{margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft)}
+.td-net-h{margin:0 0 4px;font:600 var(--fs-sm)/1.3 var(--sans);color:var(--ink-3)}
+.td-net-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:9px 0}
+.td-net-row+.td-net-row{border-top:1px solid var(--line-soft)}
+.td-net-row .td-led{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line);margin-top:6px}
+.td-net-row.up .td-led{background:var(--accent)}
+.td-net-row dt{margin:0;font-size:var(--fs-md);font-weight:600;color:var(--ink)}
+.td-net-row dt em{margin-left:6px;font-style:normal;font-size:var(--fs-xs);font-weight:400;color:var(--ink-3)}
+.td-net-row dd{margin:2px 0 0;font-size:var(--fs-sm);color:var(--ink-3)}
+.td-net-row.off dt{color:var(--ink-3)}
+.td-net-row .td-io{font-size:var(--fs-xs);color:var(--ink-3);text-align:right;white-space:nowrap}
+.td-net-foot{margin:14px 0 0;font-size:var(--fs-xs);color:var(--ink-3)}
 @media (max-width:420px){
-  .td-netports{flex-direction:column;gap:0}
-  .td-netports .td-port{flex:0 0 auto;width:100%;min-width:0;border:0;border-top:1px solid var(--line-soft);border-radius:0;
-    padding:10px 2px;background:transparent;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px}
-  .td-netports .td-port:first-child{border-top:0}
-  .td-netports .td-port>div{display:contents}
-  .td-netports .td-port dt{margin:0;font-size:var(--fs-md);font-weight:500;color:var(--ink)}
-  .td-netports .td-port dd{margin:0;font-size:var(--fs-sm);color:var(--ink-3);text-align:right;white-space:nowrap;
-    overflow:hidden;text-overflow:ellipsis;max-width:60%}
-  .td-netports .td-port.off dt{color:var(--ink-3)}
+  .td-net-row{grid-template-columns:auto 1fr}
+  .td-net-row .td-io{grid-column:2;text-align:left;margin-top:2px}
 }
 /* 无线接口用途小字：12px、次级墨色，跟在 SSID 下面，不抢正文 */
 .td-iface-use{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
