@@ -188,6 +188,13 @@ function scan(view) {
 				if (n >= 1024) return (n / 1024).toFixed(0) + ' KiB';
 				return n + ' B';
 			};
+			const pkts = n => {
+				n = +n || 0;
+				if (n >= 1e9) return (n / 1e9).toFixed(1) + ' G';
+				if (n >= 1e6) return (n / 1e6).toFixed(1) + ' M';
+				if (n >= 1e3) return (n / 1e3).toFixed(1) + ' K';
+				return String(n);
+			};
 			const rate = sp => {
 				if (!sp) return '';
 				const m = /^(\d+)\s*([MHG]?)[FH]?$/i.exec(String(sp).trim());
@@ -196,8 +203,21 @@ function scan(view) {
 				const dup = /F$/i.test(sp) ? T('全双工', 'full duplex') : /H$/i.test(sp) ? T('半双工', 'half duplex') : '';
 				return dup ? `${n} ${dup}` : n;
 			};
+			/* hover 详情：接口给 IP、端口给速率，再补收发字节数 + 数据包数（原「端口状态」区块的详细统计并入此处） */
+			const tip = (addr, p) => {
+				const l = [];
+				if (addr) l.push(addr);
+				if (p) {
+					if (p.speed) l.push(rate(p.speed));
+					if (p.carrier) {
+						l.push(`${T('收包', 'RX')} ${bytes(p.rx)}${p.rxp != null ? ' · ' + pkts(p.rxp) + ' ' + T('包', 'pkts') : ''}`);
+						l.push(`${T('发包', 'TX')} ${bytes(p.tx)}${p.txp != null ? ' · ' + pkts(p.txp) + ' ' + T('包', 'pkts') : ''}`);
+					}
+				}
+				return l.filter(Boolean).join('\n');
+			};
 
-			const rowEl = o => E('div', { class: 'td-net-row' + (o.up ? ' up' : ' off') + ' open', 'data-k': o.key || '' }, [
+			const rowEl = o => E('div', { class: 'td-net-row' + (o.up ? ' up' : ' off') + ' open', 'data-k': o.key || '', 'title': o.tip || '' }, [
 				E('i', { class: 'td-led' }),
 				E('div', {}, [
 					E('dt', {}, [ o.name, o.tag ? E('em', {}, [ o.tag ]) : '' ]),
@@ -208,7 +228,7 @@ function scan(view) {
 			const tileEl = p => E('button', {
 				type: 'button', class: 'td-porttile' + (p.carrier ? ' up' : ' off'),
 				'data-k': p.name, 'aria-expanded': 'true',
-				title: p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged')
+				title: tip('', p) || (p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged'))
 			}, [
 				E('img', { src: `/luci-static/resources/icons/port_${p.carrier ? 'up' : 'down'}.svg`, alt: '' }),
 				E('span', {}, [ p.title ]),
@@ -223,7 +243,6 @@ function scan(view) {
 				const lan = ifs.filter(isLan);
 				const wanPorts = ports.filter(p => p.role == 'wan' || /^wan/i.test(p.name));
 				const lanPorts = ports.filter(p => (p.role == 'lan' || /^lan\d+/i.test(p.name)) && p.role != 'wan');
-
 				const ifaceRow = i => {
 					const p = portOf(i);
 					return {
@@ -232,14 +251,16 @@ function scan(view) {
 						detail: [ i.up ? T('已连接', 'Connected') : T('未连接', 'Disconnected'),
 							CONN[i.proto] || i.proto, (i.addr || [])[0] || '',
 							i.up && i.uptime ? dur(i.uptime) : '' ].filter(Boolean).join(' · '),
-						io: p && p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : ''
+						io: p && p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : '',
+						tip: tip((i.addr || [])[0], p)
 					};
 				};
 				const portRow = p => ({
 					key: p.name, name: p.title, up: p.carrier,
 					tag: p.speed ? rate(p.speed) : '',
 					detail: p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged'),
-					io: p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : ''
+					io: p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : '',
+					tip: tip('', p)
 				});
 
 				const table = body.querySelector('.table');
@@ -247,6 +268,8 @@ function scan(view) {
 				/* 概览卡片的「当前连接数」要用它，页面顶部那块在下面才建，所以先存到共享对象 */
 				W.conns = (String(num).match(/^\d+/) || [])[0] || '';
 				if (table) table.remove();
+				const upstream = body.querySelector('.network-status-table');
+				if (upstream) upstream.remove();
 				const old = body.querySelector('.td-net');
 				if (old) old.remove();
 
@@ -302,8 +325,9 @@ function scan(view) {
 					return Promise.all(use.map(p => L.resolveDefault(st(p.name), {}).then(s => ({
 						name: p.name, role: p.role, title: title(p.name),
 						carrier: !!s.carrier, speed: s.speed || '',
-						rx: (s.statistics || {}).rx_bytes, tx: (s.statistics || {}).tx_bytes
-					}))));
+						rx: (s.statistics || {}).rx_bytes, tx: (s.statistics || {}).tx_bytes,
+						rxp: (s.statistics || {}).rx_packets, txp: (s.statistics || {}).tx_packets
+						}))));
 				});
 			};
 
@@ -321,6 +345,8 @@ function scan(view) {
 
 	/* 已分配的 DHCP 租约：设备页有完整列表，状态页不再重复 */
 	secs().filter(s => /租约|Lease/i.test(titleOf(s))).forEach(s => s.remove());
+	/* 独立「端口状态」区块已并入「网络详情」（端口图标条 + 详情行 + hover 统计），原区块删除 */
+	secs().filter(s => /端口状态|Port status/i.test(titleOf(s))).forEach(s => s.remove());
 
 	/* ---- 每个无线接口用小字标注用途：家庭用户看的是「这条 Wi-Fi 干什么用的」 ---- */
 	{
