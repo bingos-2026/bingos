@@ -26,6 +26,7 @@ function dict() {
 	return W ??= {
 		item: words([ 'MAC', 'MAC address', 'BSSID', 'Mode', 'RX', 'TX', 'Gateway', 'DNS', 'Expires', 'Device', 'Type',
 		              'Tx-Power', 'Noise', 'Country', 'Prefix Delegated' ]),
+		drop: words([ 'Associations' ]),   // 彻底移除：无线卡片「在线无线终端 / 关联数」不显示
 		v6: words([ 'IPv6', 'IPv6-PD' ]),          // hidden only when the same list already has an IPv4 address
 		v4: words([ 'IPv4', 'Address' ]),
 		row: words([ 'Architecture', 'Target Platform', 'Kernel Version', 'Load Average', 'Buffered', 'Cached' ]),
@@ -69,7 +70,8 @@ function list(box, w) {
 	items.forEach(e => {
 		const l = label(e);
 		const val = l ? e.textContent.trim().slice(l.length).replace(/^[:：]\s*/, '') : '';
-		if (l && /^[-–—]$/.test(val)) hide(e);            /* 「关联数: -」这类空值不占行 */
+		if (l && w.drop.has(l)) e.remove();               /* 彻底移除：无线卡片「在线无线终端 / 关联数」 */
+		else if (l && /^[-–—]$/.test(val)) hide(e);       /* 「关联数: -」这类空值不占行 */
 		else if (w.item.has(l) || (has4 && w.v6.has(l))) hide(e);
 		else if (l) fold(e, /\s+\([^()]*\)\s*$/);   // "149 (5.745 GHz)", "WPA2 PSK (CCMP)"
 	});
@@ -172,15 +174,6 @@ function scan(view) {
 				pppoe: T('宽带拨号', 'PPPoE'), none: T('未配置', 'Not configured')
 			};
 			const title = n => /^wan$/i.test(n) ? 'WAN' : /^lan(\d+)$/i.test(n) ? 'LAN ' + n.replace(/^lan/i, '') : n.toUpperCase();
-			const pretty = n => /^lan$/i.test(n) ? T('局域网', 'LAN')
-				: /^guest$/i.test(n) ? T('访客网络', 'Guest')
-					: /^iot/i.test(n) ? T('智能设备', 'IoT')
-						: /^wan6$/i.test(n) ? 'IPv6' : n.toUpperCase();
-			const dur = s => {
-				s = Math.max(0, Math.floor(+s || 0));
-				const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-				return [ d ? `${d} 天` : '', h ? `${h} 小时` : '', (m || (!d && !h)) ? `${m} 分` : '' ].filter(Boolean).join(' ');
-			};
 			const bytes = n => {
 				n = +n || 0;
 				if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GiB';
@@ -217,25 +210,37 @@ function scan(view) {
 				return l.filter(Boolean).join('\n');
 			};
 
-			const rowEl = o => E('div', { class: 'td-net-row' + (o.up ? ' up' : ' off') + ' open', 'data-k': o.key || '', 'title': o.tip || '' }, [
-				E('i', { class: 'td-led' }),
-				E('div', {}, [
-					E('dt', {}, [ o.name, o.tag ? E('em', {}, [ o.tag ]) : '' ]),
-					E('dd', {}, [ o.detail ])
-				]),
-				E('span', { class: 'td-io' }, [ o.io || '' ])
-			]);
+			/* 数字掩码（24）转点分十进制（255.255.255.0），已是点分则原样 */
+			const mask2dot = m => {
+				if (m == null || m === '') return '';
+				const s = String(m);
+				if (s.includes('.')) return s;
+				const n = +s;
+				if (isNaN(n) || n < 0 || n > 32) return s;
+				const bits = (~0 << (32 - n)) >>> 0;
+				return [ 24, 16, 8, 0 ].map(sh => (bits >>> sh) & 255).join('.');
+			};
+			/* 字段行：label（左）+ value（右），值为空则不渲染；key 用于定时刷新定位 */
+			const field = (label, val, key) => (val != null && val !== '') ? E('div', { class: 'td-net-f' }, [
+				E('dt', {}, [ label ]), E('dd', key ? { 'data-stat': key } : {}, [ val ])
+			]) : null;
+			/* 协商速度分色：千兆绿 / 百兆橙 / 十兆红（速度文字显示在端口卡片内） */
+			const speedCls = p => {
+				const m = p && p.speed ? /^(\d+)/.exec(String(p.speed)) : null;
+				const n = m ? +m[1] : 0;
+				return n >= 1000 ? 'td-speed-hi' : n >= 100 ? 'td-speed-mid' : n > 0 ? 'td-speed-lo' : '';
+			};
 			const tileEl = p => E('button', {
 				type: 'button', class: 'td-porttile' + (p.carrier ? ' up' : ' off'),
 				'data-k': p.name, 'aria-expanded': 'true',
 				title: tip('', p) || (p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged'))
 			}, [
 				E('img', { src: `/luci-static/resources/icons/port_${p.carrier ? 'up' : 'down'}.svg`, alt: '' }),
-				E('span', {}, [ p.title ]),
-				E('i', { class: 'td-led' })
+				E('span', { class: 'td-portname' }, [ p.title ]),
+				E('span', { class: 'td-portspeed' + (p.carrier && p.speed ? ' ' + speedCls(p) : '') }, [ p.carrier && p.speed ? rate(p.speed) : '' ])
 			]);
 
-			const paint = (ifs, ports) => {
+			const paint = (ifs, ports, brlan) => {
 				if (!body.isConnected) return;
 				const portOf = i => ports.find(p => p.name == (i.l3_device || i.device) || p.name == i.device);
 				const isLan = i => /^br-/.test(i.l3_device || i.device || '') || /^(lan|guest|iot)/i.test(i.interface);
@@ -243,30 +248,35 @@ function scan(view) {
 				const lan = ifs.filter(isLan);
 				const wanPorts = ports.filter(p => p.role == 'wan' || /^wan/i.test(p.name));
 				const lanPorts = ports.filter(p => (p.role == 'lan' || /^lan\d+/i.test(p.name)) && p.role != 'wan');
-				const ifaceRow = i => {
-					const p = portOf(i);
-					return {
-						key: p ? p.name : '', name: pretty(i.interface), up: !!i.up,
-						tag: p && p.speed ? rate(p.speed) : '',
-						detail: [ i.up ? T('已连接', 'Connected') : T('未连接', 'Disconnected'),
-							CONN[i.proto] || i.proto, (i.addr || [])[0] || '',
-							i.up && i.uptime ? dur(i.uptime) : '' ].filter(Boolean).join(' · '),
-						io: p && p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : '',
-						tip: tip((i.addr || [])[0], p)
-					};
+				/* 接口详情字段列表：连接类型/IP/掩码/网关/DNS/收发统计 */
+				const fieldsOf = (i, p, opts) => {
+					const pre = (opts && opts.pre) || 'wan';
+					const gw = (opts && opts.gw) || (i && i.gw) || '';
+					const dns1 = (opts && opts.dns1) || (i && i.dns && i.dns[0]) || '';
+					const dns2 = (opts && opts.dns2) || (i && i.dns && i.dns[1]) || '';
+					return [
+						field(T('连接类型', 'Connection type'), i ? (CONN[i.proto] || i.proto) : ''),
+						field(T('IP地址', 'IP address'), i && i.addr ? i.addr : ''),
+						field(T('子网掩码', 'Subnet mask'), i ? mask2dot(i.mask) : ''),
+						field(T('网关', 'Gateway'), gw),
+						field(T('主 DNS 服务器', 'Primary DNS'), dns1),
+						field(T('次 DNS 服务器', 'Secondary DNS'), dns2),
+						field(T('接收数据包', 'RX packets'), p && p.rxp != null ? `${pkts(p.rxp)} ${T('包', 'pkts')}` : '', pre + '-rxp'),
+						field(T('发送数据包', 'TX packets'), p && p.txp != null ? `${pkts(p.txp)} ${T('包', 'pkts')}` : '', pre + '-txp'),
+						field(T('接收流量', 'RX bytes'), p && p.rx != null ? bytes(p.rx) : '', pre + '-rx'),
+						field(T('发送流量', 'TX bytes'), p && p.tx != null ? bytes(p.tx) : '', pre + '-tx')
+					];
 				};
-				const portRow = p => ({
-					key: p.name, name: p.title, up: p.carrier,
-					tag: p.speed ? rate(p.speed) : '',
-					detail: p.carrier ? T('已连接', 'Connected') : T('未接网线', 'Unplugged'),
-					io: p.carrier && (p.rx || p.tx) ? `▲ ${bytes(p.rx)} ▼ ${bytes(p.tx)}` : '',
-					tip: tip('', p)
-				});
+				const group = (title, items, connected) => {
+					const list = items.filter(Boolean);
+					if (!list.length) return null;
+					const g = E('div', { class: 'td-net-grp' + (connected ? '' : ' off') }, [ E('h4', { class: 'td-net-h' }, [ title ]) ]);
+					list.forEach(f => g.appendChild(f));
+					return g;
+				};
 
 				const table = body.querySelector('.table');
 				const num = table ? (table.textContent.replace(/\s+/g, ' ').match(/(\d+)\s*\/\s*[\d.]+\s*[KMG]?/) || [])[0] : '';
-				/* 概览卡片的「当前连接数」要用它，页面顶部那块在下面才建，所以先存到共享对象 */
-				W.conns = (String(num).match(/^\d+/) || [])[0] || '';
 				if (table) table.remove();
 				const upstream = body.querySelector('.network-status-table');
 				if (upstream) upstream.remove();
@@ -275,35 +285,59 @@ function scan(view) {
 
 				const allTiles = [ ...wanPorts, ...lanPorts ];
 				const wrap = E('div', { class: 'td-net' }, []);
-				if (allTiles.length) {
-					wrap.appendChild(E('div', { class: 'td-net-legend' }, [
-						E('i', { class: 'td-led ok' }), E('span', {}, [ T('已连接', 'Connected') ]),
-						E('i', { class: 'td-led' }), E('span', {}, [ T('未连接', 'Not connected') ])
-					]));
+				if (allTiles.length)
 					wrap.appendChild(E('div', { class: 'td-portstrip' }, allTiles.map(tileEl)));
-				}
 
-				const wanRows = wan.length ? wan.map(ifaceRow) : wanPorts.map(portRow);
-				const lanRows = lan.map(ifaceRow).concat(lanPorts.map(portRow));
-				const rowsHost = E('div', { class: 'td-net-rows' }, []);
-				[ [ 'wan', wanRows ], [ 'lan', lanRows ] ].forEach(([ k, list ], idx) => {
-					if (!list.length) return;
-					rowsHost.appendChild(E('h4', { class: 'td-net-h' }, [ k == 'wan' ? T('互联网', 'Internet') : T('局域网', 'LAN') ]));
-					list.forEach(r => rowsHost.appendChild(rowEl(r)));
-				});
-				wrap.appendChild(rowsHost);
-				if (num) wrap.appendChild(E('p', { class: 'td-net-foot' }, [ T('活动连接 ', 'Connections ') + num ]));
+				/* 字段列表分组：互联网（WAN 接口 + 物理口）/ 局域网（LAN 接口 + 桥汇总）
+				 * 收起（不点「详情」）只留接口图标，字段列表随 .td-x 隐藏；展开后显示 */
+				const wanIf = wan.find(i => i.interface == 'wan') || wan[0];
+				const lanIf = lan.find(i => i.interface == 'lan') || lan[0];
+				const wanPort = wanPorts[0];
+				const lanStats = brlan && brlan.statistics;
+				const lanPort = {
+					speed: (lanPorts.find(p => p.carrier && p.speed) || {}).speed || '',
+					rx: lanStats && lanStats.rx_bytes, tx: lanStats && lanStats.tx_bytes,
+					rxp: lanStats && lanStats.rx_packets, txp: lanStats && lanStats.tx_packets
+				};
+				const fieldsHost = E('div', { class: 'td-net-fields td-x' }, []);
+				const wanUp = wanPort ? !!wanPort.carrier : !!wanIf.up;
+				const lanUp = lanPorts.some(p => p.carrier) || !!lanIf.up;
+				const wanGrp = wanIf ? group(T('互联网', 'Internet'), fieldsOf(wanIf, wanPort), wanUp) : null;
+				/* 局域网网关=接口地址；DNS 跟随 LAN「自定义 DNS」配置，未配置则回退显示 WAN 口 DNS */
+				const lanDns1 = (lanIf.dns && lanIf.dns[0]) || (wanIf && wanIf.dns && wanIf.dns[0]) || '';
+				const lanDns2 = (lanIf.dns && lanIf.dns[1]) || (wanIf && wanIf.dns && wanIf.dns[1]) || '';
+				const lanGrp = lanIf ? group(T('局域网', 'LAN'), fieldsOf(lanIf, lanPort, { pre: 'lan', gw: lanIf.addr, dns1: lanDns1, dns2: lanDns2 }), lanUp) : null;
+				/* 列宽精确对齐上方端口条：统一 grid，互联网组占 WAN 口列、局域网组占 LAN 口列 */
+				wrap.style.setProperty('--td-n', wanPorts.length + lanPorts.length);
+				if (wanGrp) { wanGrp.style.gridColumn = `1 / span ${wanPorts.length || 1}`; fieldsHost.appendChild(wanGrp); }
+				if (lanGrp) { lanGrp.style.gridColumn = `span ${lanPorts.length || 1}`; fieldsHost.appendChild(lanGrp); }
+				wrap.appendChild(fieldsHost);
+				if (num) wrap.appendChild(E('p', { class: 'td-net-foot td-x' }, [ T('活动连接 ', 'Connections ') + num ]));
 
-				/* 点端口图标：展开/收起对应接口的详情行 */
-				wrap.addEventListener('click', ev => {
-					const b = ev.target.closest('.td-porttile');
-					if (!b) return;
-					const k = b.getAttribute('data-k');
-					const rows = [ ...rowsHost.querySelectorAll(`.td-net-row[data-k="${k}"]`) ];
-					const open = b.getAttribute('aria-expanded') !== 'false';
-					b.setAttribute('aria-expanded', open ? 'false' : 'true');
-					rows.forEach(r => r.classList.toggle('open', !open));
-				});
+				/* 收发包/流量定时刷新（卡片不刷新，只更新统计数字） */
+				const setStat = (key, val) => {
+					const dd = wrap.querySelector(`dd[data-stat="${key}"]`);
+					if (dd) dd.textContent = val;
+				};
+				const refreshStats = () => {
+					Promise.all([ listPorts(), L.resolveDefault(devStatus('br-lan'), {}) ]).then(([ ports2, brlan2 ]) => {
+						if (!wrap.isConnected) return;
+						const wp = ports2.find(p => p.role == 'wan' || /^wan/i.test(p.name));
+						const ls = brlan2 && brlan2.statistics;
+						setStat('wan-rxp', wp && wp.rxp != null ? `${pkts(wp.rxp)} ${T('包', 'pkts')}` : '');
+						setStat('wan-txp', wp && wp.txp != null ? `${pkts(wp.txp)} ${T('包', 'pkts')}` : '');
+						setStat('wan-rx', wp && wp.rx != null ? bytes(wp.rx) : '');
+						setStat('wan-tx', wp && wp.tx != null ? bytes(wp.tx) : '');
+						setStat('lan-rxp', ls && ls.rx_packets != null ? `${pkts(ls.rx_packets)} ${T('包', 'pkts')}` : '');
+						setStat('lan-txp', ls && ls.tx_packets != null ? `${pkts(ls.tx_packets)} ${T('包', 'pkts')}` : '');
+						setStat('lan-rx', ls && ls.rx_bytes != null ? bytes(ls.rx_bytes) : '');
+						setStat('lan-tx', ls && ls.tx_bytes != null ? bytes(ls.tx_bytes) : '');
+					});
+				};
+				const statTimer = setInterval(() => {
+					if (!wrap.isConnected) return clearInterval(statTimer);
+					refreshStats();
+				}, 5000);
 
 				body.appendChild(wrap);
 			};
@@ -332,13 +366,20 @@ function scan(view) {
 			};
 
 			const call = L.rpc.declare({ object: 'network.interface', method: 'dump' });
-			Promise.all([ L.resolveDefault(call(), {}), listPorts() ]).then(([ r, ports ]) => {
-				paint((r.interface || []).map(i => ({
-					interface: i.interface, up: i.up, proto: i.proto,
-					device: i.device, l3_device: i.l3_device,
-					addr: (i['ipv4-address'] || []).map(a => `${a.address}/${a.mask}`),
-					uptime: i.uptime
-				})), ports || []);
+			const devStatus = L.rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+			Promise.all([ L.resolveDefault(call(), {}), listPorts(), L.resolveDefault(devStatus('br-lan'), {}) ]).then(([ r, ports, brlan ]) => {
+				paint((r.interface || []).map(i => {
+					const v4 = i['ipv4-address'] || [];
+					const a = v4[0] || {};
+					const gw = ((i.route || []).find(rt => rt.target == '0.0.0.0') || {}).nexthop;
+					return {
+						interface: i.interface, up: i.up, proto: i.proto,
+						device: i.device, l3_device: i.l3_device,
+						addr: a.address || '', mask: a.mask,
+						gw: gw || '', dns: i['dns-server'] || [],
+						uptime: i.uptime
+					};
+				}), ports || [], brlan || {});
 			});
 		}
 	}
@@ -377,58 +418,33 @@ function scan(view) {
 				const holder = badge.querySelector(':scope > span') || badge;
 				holder.appendChild(E('span', { class: 'td-iface-use' }, [ use ]));
 			});
+
+			/* 「在线无线终端」小节（关联 STA 列表）在「无线」单独页面有，状态页不再重复显示；
+			 * 用固定 id（wifi_assoclist_table）定位，不依赖翻译词条 */
+			const assocTable = wifiSec.querySelector('#wifi_assoclist_table');
+			if (assocTable) {
+				const h = assocTable.previousElementSibling;
+				if (h && h.matches('h3')) h.remove();
+				assocTable.remove();
+			}
 		}
 	}
 
-	/* ---- 状态页重构（参考竞品「接口状态」）：设备概览三数 + 接口逐个详情 ----
-	 * 概览数据全部来自页面已有区块（CPU 行 / 内存进度条）+ 在线设备数（td.clients）；
-	 * 接口详情：network.interface dump（联网方式/IP/连接时间）+ network.device status（速率/双工/收发）。 */
+	/* ---- 状态页：设备 MAC 补到「系统」区块（从 br-lan device status 取）---- */
 	{
-		const ovwHost = view;
-		const statOf = (re) => {
-			const row = [ ...view.querySelectorAll('.tr') ].find(tr => tr.children.length == 2 && re.test(tr.children[0].textContent.trim()));
-			return row ? row.children[1].textContent.trim() : '';
-		};
-		const cpuTxt = statOf(/CPU\s*使用率|CPU usage/i);
-		const pb = view.querySelector('.cbi-progressbar[title]');
-		const memUsed = pb ? parseInt((/\((\d+)%\)/.exec(pb.getAttribute('title')) || [])[1], 10) : NaN;
-		const upTxt = statOf(/已运行时长|Uptime/i);
-
-		const buildOvw = online => {
-			if (!ovwHost.isConnected || view.querySelector('#td-ovw')) return;
-			const cell = (num, label, cls) => E('div', { class: 'td-ovw-i' + (cls ? ' ' + cls : '') }, [
-				E('b', {}, [ num ]), E('span', {}, [ label ])
-			]);
-			view.insertBefore(
-				E('div', { class: 'td-ovw', id: 'td-ovw' }, [
-					cell(cpuTxt || '—', T('CPU 使用率', 'CPU')),
-					cell(isNaN(memUsed) ? '—' : (100 - memUsed) + '%', T('剩余内存', 'Free memory')),
-					cell(W.conns || '—', T('当前连接数', 'Connections')),
-					cell(online == null ? '—' : String(online), T('在线设备', 'Online'))
-				]),
-				view.firstChild
-			);
-
-			/* 设备 MAC：从 br-lan 的 device status 取（主线 ACL 允许）；拿不到就不加这一行 */
-			const devStatus = L.rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
-			L.resolveDefault(devStatus('br-lan'), {}).then(d => {
-				const mac = d && d.macaddr;
-				const sys = [ ...view.querySelectorAll('.cbi-section') ]
-					.find(s => /^(系统|System)/.test((((s.querySelector('h3,h2') || {}).textContent) || '').trim()));
-				const table = sys && sys.querySelector('.table');
-				if (!mac || !table || table.querySelector('.td-mac-row')) return;
-				table.appendChild(E('tr', { class: 'tr td-mac-row' }, [
-					E('td', { class: 'td left', width: '33%' }, [ T('设备 MAC', 'MAC address') ]),
-					E('td', { class: 'td left' }, [ mac ])
-				]));
-			});
-			if (upTxt) view.querySelector('#td-ovw').setAttribute('title', T('已运行 ', 'Up ') + upTxt);
-		};
-
-		/* 在线设备数：clients() 需要接口/租约数据，失败就不显示数字 */
-		L.resolveDefault(Promise.resolve().then(() => td.clients()), null).then(list => buildOvw(list ? list.length : null))
-			.catch(() => buildOvw(null));
-		buildOvw(null);
+		const devStatus = L.rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+		L.resolveDefault(devStatus('br-lan'), {}).then(d => {
+			if (!view.isConnected) return;
+			const mac = d && d.macaddr;
+			const sys = [ ...view.querySelectorAll('.cbi-section') ]
+				.find(s => /^(系统|System)/.test((((s.querySelector('h3,h2') || {}).textContent) || '').trim()));
+			const table = sys && sys.querySelector('.table');
+			if (!mac || !table || table.querySelector('.td-mac-row')) return;
+			table.appendChild(E('tr', { class: 'tr td-mac-row' }, [
+				E('td', { class: 'td left', width: '33%' }, [ T('设备 MAC', 'MAC address') ]),
+				E('td', { class: 'td left' }, [ mac ])
+			]));
+		});
 	}
 
 		/* device tables (clients, leases): MAC / DUID columns, host suffixes and addresses, Wi-Fi rate details, noise.

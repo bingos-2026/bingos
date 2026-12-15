@@ -638,45 +638,38 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-sec:not(.td-open) .ifacebadge[data-ssid]::after{content:attr(data-ssid)}
 .td-sec-h{display:flex;align-items:center;gap:8px}
 .td-detail{margin-left:auto;display:inline-flex;align-items:center;gap:2px;height:28px;padding:0 4px 0 8px;border:0;border-radius:10px;background:none;color:var(--ink-3);font:500 12.5px/1 var(--sans);cursor:pointer;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
-/* 接口图例：● 已连接 ○ 未连接（色 + 文字，不只靠颜色） */
-.td-net-legend{display:flex;align-items:center;gap:12px;margin:0 0 8px;font-size:var(--fs-xs);color:var(--ink-3)}
-.td-net-legend span{display:inline-flex;align-items:center;gap:5px}
-.td-net-legend .td-led{width:8px;height:8px;border-radius:50%;background:var(--line)}
-.td-net-legend .td-led.ok{background:var(--ok)}
-/* 端口条：图标 + 口名 + 状态点（参考竞品「接口状态」一行铺开，移动端自动换行） */
-.td-portstrip{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
-.td-porttile{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;
-  background:var(--canvas);border:1px solid var(--line-soft);border-radius:10px;
-  font-size:var(--fs-sm);color:var(--ink)}
-.td-porttile img{width:16px;height:16px;display:block}
-.td-porttile .td-led{width:7px;height:7px;border-radius:50%;background:var(--line)}
-.td-porttile.up .td-led{background:var(--ok)}
-.td-porttile.off{color:var(--ink-3)}
+/* 端口卡片：图标放大居中 + 口名/协商速度（分色）在下方，等宽均匀平铺 */
+.td-portstrip{display:grid;grid-template-columns:repeat(var(--td-n,4),1fr);gap:8px;margin:2px 0 12px}
+.td-porttile{min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;
+  padding:16px 8px 13px;background:var(--canvas);border:1px solid var(--line-soft);border-radius:12px;
+  font-size:var(--fs-sm);color:var(--ink);cursor:pointer;
+  transition:border-color var(--fast) var(--ease)}
+.td-porttile:hover{border-color:var(--accent)}
+.td-porttile img{width:40px;height:40px;display:block}
+.td-porttile .td-portname{font-size:var(--fs-md);font-weight:600;color:var(--ink);line-height:1.2}
+.td-porttile .td-portspeed{font-size:var(--fs-xs);font-weight:600;line-height:1.25;text-align:center}
+.td-porttile .td-portspeed:empty{display:none}
+.td-porttile .td-speed-hi{color:var(--ok-text)}
+.td-porttile .td-speed-mid{color:var(--warn-text)}
+.td-porttile .td-speed-lo{color:var(--bad-text)}
+.td-porttile.off .td-portname{color:var(--ink-3)}
 .td-porttile.off img{opacity:.45}
-/* 设备概览：四个大数字（参考竞品「设备概览」），数字优先、标签其次；
- * 窄屏 2×2 排列，宽屏一行四个 */
-.td-ovw{display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:12px 8px;margin:0 0 16px;padding:14px 8px;
-  background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r-md);
-  box-shadow:var(--shadow);text-align:center}
-.td-ovw-i b{display:block;font:600 var(--fs-2xl,20px)/1.2 var(--sans);color:var(--ink)}
-.td-ovw-i span{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
-/* 网络卡片：按「互联网 / 局域网」分组，逐接口列出详细状态 */
-.td-net-grp+.td-net-grp{margin-top:14px;padding-top:12px;border-top:1px solid var(--line-soft)}
-.td-net-h{margin:0 0 4px;font:600 var(--fs-sm)/1.3 var(--sans);color:var(--ink-3)}
-.td-net-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:9px 0}
-.td-net-row+.td-net-row{border-top:1px solid var(--line-soft)}
-.td-net-row .td-led{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line);margin-top:6px}
-.td-net-row.up .td-led{background:var(--accent)}
-.td-net-row dt{margin:0;font-size:var(--fs-md);font-weight:600;color:var(--ink)}
-.td-net-row dt em{margin-left:6px;font-style:normal;font-size:var(--fs-xs);font-weight:400;color:var(--ink-3)}
-.td-net-row dd{margin:2px 0 0;font-size:var(--fs-sm);color:var(--ink-3)}
-.td-net-row.off dt{color:var(--ink-3)}
-.td-net-row .td-io{font-size:var(--fs-xs);color:var(--ink-3);text-align:right;white-space:nowrap}
-.td-net-row:not(.open){display:none}
+/* 网络卡片：端口卡片平铺 + 下方「互联网 / 局域网」字段列表（独立卡片块，未连接侧灰化；grid 列数与端口条一致，精确对齐） */
+.td-net-fields{margin:2px 0 0;display:grid;grid-template-columns:repeat(var(--td-n,4),1fr);gap:8px}
+.td-net-grp{min-width:0;background:var(--canvas);border:1px solid var(--line-soft);border-radius:12px;padding:12px 14px}
+.td-net-grp.off{opacity:.55;background:var(--surface-2)}
+.td-net-h{margin:0 0 8px;font:600 var(--fs-sm)/1.3 var(--sans);color:var(--ink);text-align:center}
+.td-net-f{display:grid;grid-template-columns:minmax(96px,auto) 1fr;gap:2px 12px;padding:3px 0;font-size:var(--fs-sm)}
+.td-net-f dt{color:var(--ink-3)}
+.td-net-f dd{margin:0;color:var(--ink);text-align:left;overflow-wrap:anywhere}
 .td-net-foot{margin:14px 0 0;font-size:var(--fs-xs);color:var(--ink-3)}
+@media (max-width:760px){
+  .td-portstrip{grid-template-columns:1fr 1fr}
+  .td-net-fields{grid-template-columns:1fr}
+  .td-net-grp{grid-column:1 / -1 !important}
+}
 @media (max-width:420px){
-  .td-net-row{grid-template-columns:auto 1fr}
-  .td-net-row .td-io{grid-column:2;text-align:left;margin-top:2px}
+  .td-net-f{grid-template-columns:110px 1fr}
 }
 /* 无线接口用途小字：12px、次级墨色，跟在 SSID 下面，不抢正文 */
 .td-iface-use{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
