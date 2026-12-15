@@ -12,12 +12,12 @@
 
 const ZH = /^zh/i.test(document.documentElement.getAttribute('lang') || '');
 const T = (zh, en) => ZH ? zh : en;
-const SPRITE = '/luci-static/bingo/icons.svg?v=20261216ui';
+const SPRITE = '/luci-static/bingo/icons.svg?v=20261217ui';
 /* 主题打包版本（Bingo_V<yyyyMMddHHMM>）：bingo-pack.sh 打包时 sed 注入、打包后还原为 Bingo_V0 模板 */
 const BUILD = 'Bingo_V0';
 /* 主题版本号 Bingo-V<pkgver>-r<release>：随 PKG_RELEASE bump 同步改（luci.mk 空 Build/Compile
  * 会覆盖 Makefile 注入，故源文件直写，r100 用户定案 Bingo-V1.0.21-rXX 格式总览展示） */
-const THEME_VER = 'Bingo-V1.0.21-r134';
+const THEME_VER = 'Bingo-V1.0.21-r135';
 const ACTIVE = /\/bingo$/.test(L.env.media || '');
 
 const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section' ], expect: { values: {} } });
@@ -560,7 +560,15 @@ function quality(dbm) {
 }
 
 function bandName(b) {
-	return ({ '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' })[b] || b || 'Wi‑Fi';
+	return ({ '2g': '2.4G', '5g': '5G', '6g': '6G', '60g': '60G' })[b] || b || 'Wi‑Fi';
+}
+
+/* 独立出现的频段名（卡片标题、下拉选项、页签）：带上「频段」，
+ * 免得家里长辈把 Wi-Fi 的 5G 当成手机 5G 问「这路由器能连 5G 网吗」。
+ * 已经有 Wi-Fi / 无线前缀的位置用 bandName，不重复。 */
+function bandFull(b) {
+	return ({ '2g': T('2.4G 频段', '2.4 GHz'), '5g': T('5G 频段', '5 GHz'),
+		'6g': T('6G 频段', '6 GHz'), '60g': T('60G 频段', '60 GHz') })[b] || bandName(b);
 }
 
 function kind(name) {
@@ -1025,7 +1033,7 @@ return baseclass.extend({
 	loadMenu: loadMenu, flatten: flatten, realNode: realNode, menuHas: menuHas, software: software, grouped: grouped, appIcon: appIcon, service: service,
 	loadSettings: loadSettings, saveSettings: saveSettings, applyLook: applyLook, toast: toast, motion: motion, leave: leave, press: press,
 	mt: mt,
-	rate: rate, bytes: bytes, duration: duration, signal: signal, quality: quality, bandName: bandName, connName: connName,
+	rate: rate, bytes: bytes, duration: duration, signal: signal, quality: quality, bandName: bandName, bandFull: bandFull, connName: connName,
 	readFile: readFile, temperature: temperature, wifiInfo: wifiInfo, clients: clients, uplinks: uplinks, wan: wan, ports: ports, dnsName: dnsName, netdev: netdev, cpuStat: cpuStat, bandRadios: bandRadios,
 	board: () => L.resolveDefault(callBoard(), {}),
 	sysinfo: () => L.resolveDefault(callInfo(), {}),

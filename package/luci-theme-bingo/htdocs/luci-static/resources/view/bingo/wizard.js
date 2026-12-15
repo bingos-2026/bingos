@@ -121,7 +121,7 @@ return view.extend({
 	/* 频段标签：必须明确 2.4G / 5G。band 属性优先，缺省时用 .name 里的数字猜 */
 	const bandLabel = r => {
 		const b = r.band || (String(r['.name']).indexOf('0') > -1 ? '2g' : '5g');
-		return (b == '2g') ? '2.4 GHz' : '5 GHz';
+		return td.bandFull(b == '2g' ? '2g' : '5g');
 	};
 	/* 频段下拉：列出全部 wifi-device，用户明确选中继哪个频段的 radio */
 	const radios = uci.sections('wireless', 'wifi-device') || [];
@@ -273,7 +273,7 @@ return view.extend({
 
 		/* ---- Wi-Fi 快速设置 ---- */
 		const wifiRows = wifi.map(w => {
-			const band = (w.band == '2g') ? '2.4 GHz' : '5 GHz';
+			const band = td.bandFull(w.band == '2g' ? '2g' : '5g');
 			/* 两频段默认开启，不再提供开关；ssid/key 直接用唯一 id 取值 */
 			return E('div', { 'class': 'wz-wifi', 'data-radio': w.radio }, [
 				E('b', {}, [band]),

@@ -144,8 +144,8 @@ return view.extend({
 
 		const br = this._br || { g2: null, g5: null };
 		const band = E('select', { id: 'rl-band', 'class': 'net-i' }, [
-			E('option', { value: 'g2' }, [T('2.4G', '2.4 GHz')]),
-			E('option', { value: 'g5' }, [T('5G', '5 GHz')])
+			E('option', { value: 'g2' }, [T('2.4G 频段', '2.4 GHz')]),
+			E('option', { value: 'g5' }, [T('5G 频段', '5 GHz')])
 		]);
 		band.value = data.band;
 

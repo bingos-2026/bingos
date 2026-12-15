@@ -30,7 +30,7 @@ const PW_MTWIFI = { eco: 40, bal: 70, wall: 100 };
 
 const BANDS = [
 	{
-		key: '2g', title: '2.4G', chans: ['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], defChan: 'auto', defBw: 'HE40',
+		key: '2g', title: T('2.4G 频段', '2.4 GHz'), chans: ['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], defChan: 'auto', defBw: 'HE40',
 		protos: [
 			{ v: 'HE',  label: '11ax', bws: ['20', '40'] },
 			{ v: 'HT',  label: '11n',  bws: ['20', '40'] },
@@ -38,7 +38,7 @@ const BANDS = [
 		], pw: { eco: 13, bal: 20, wall: 23 }
 	},
 	{
-		key: '5g', title: '5G', chans: ['auto', '36', '40', '44', '48', '52', '56', '60', '64', '149', '153', '157', '161', '165'], defChan: 'auto', defBw: 'HE80',
+		key: '5g', title: T('5G 频段', '5 GHz'), chans: ['auto', '36', '40', '44', '48', '52', '56', '60', '64', '149', '153', '157', '161', '165'], defChan: 'auto', defBw: 'HE80',
 		protos: [
 			{ v: 'HE',  label: '11ax',  bws: ['20', '40', '80', '160'] },
 			{ v: 'VHT', label: '11ac',  bws: ['20', '40', '80', '160'] },
@@ -293,7 +293,7 @@ return view.extend({
 				c2.colT.style.display = on ? '' : 'none';
 				c5.colT.style.display = on ? '' : 'none';
 				c5.card.style.display = on ? 'none' : '';
-				c2.ttl.textContent = on ? '2.4G/5G' : c2.b.title;
+				c2.ttl.textContent = on ? T('2.4G/5G 频段', '2.4/5 GHz') : c2.b.title;
 			}
 		};
 		mergeSw.btn.addEventListener('click', syncMerge);

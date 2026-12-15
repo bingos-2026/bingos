@@ -638,6 +638,49 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-sec:not(.td-open) .ifacebadge[data-ssid]::after{content:attr(data-ssid)}
 .td-sec-h{display:flex;align-items:center;gap:8px}
 .td-detail{margin-left:auto;display:inline-flex;align-items:center;gap:2px;height:28px;padding:0 4px 0 8px;border:0;border-radius:10px;background:none;color:var(--ink-3);font:500 12.5px/1 var(--sans);cursor:pointer;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
+/* 端口并进「网络」块：分隔标题 + 主题既有瓦片语言（.td-port），不新造视觉 */
+.td-sub{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  margin:18px 0 10px;padding-top:14px;border-top:1px solid var(--line-soft);
+  font-size:var(--fs-sm);color:var(--ink-3)}
+.td-sub em{font-style:normal}
+.td-netports{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+/* 这里比首页宽一点：状态页要放得下「速率 · 收发流量」 */
+.td-netports .td-port{flex:1 1 150px;min-width:150px}
+/* 瓦片里的文字必须能被截断，否则长串会把整块撑出屏幕 */
+.td-netports .td-port>div{min-width:0}
+.td-netports .td-port dt,.td-netports .td-port dd{max-width:100%}
+@media (max-width:420px){
+  .td-netports{flex-direction:column;gap:0}
+  .td-netports .td-port{flex:0 0 auto;width:100%;min-width:0;border:0;border-top:1px solid var(--line-soft);border-radius:0;
+    padding:10px 2px;background:transparent;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px}
+  .td-netports .td-port:first-child{border-top:0}
+  .td-netports .td-port>div{display:contents}
+  .td-netports .td-port dt{margin:0;font-size:var(--fs-md);font-weight:500;color:var(--ink)}
+  .td-netports .td-port dd{margin:0;font-size:var(--fs-sm);color:var(--ink-3);text-align:right;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;max-width:60%}
+  .td-netports .td-port.off dt{color:var(--ink-3)}
+}
+/* 无线接口用途小字：12px、次级墨色，跟在 SSID 下面，不抢正文 */
+.td-iface-use{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
+/* 状态页顶部体检结论：先回答「机器好不好」，明细在下面几块 */
+.td-sum{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px;padding:14px 16px;
+  background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r-md);box-shadow:var(--shadow)}
+.td-sum .td-dot{color:var(--ok-text)}
+.td-sum.warn .td-dot{color:var(--warn-text)}
+.td-sum.bad .td-dot{color:var(--bad-text)}
+.td-sum b{font:600 var(--fs-md)/1.3 var(--sans);color:var(--ink)}
+.td-sum .s{font-size:var(--fs-sm);color:var(--ink-2)}
+.td-sum.warn b{color:var(--warn-text)}
+.td-sum.bad b{color:var(--bad-text)}
+/* 温度 ≥75℃ 时值本身变色（色 + 顶部结论行的文字，双重编码，不只靠颜色） */
+.td-hot{color:var(--warn-text);font-weight:600}
+/* ---- 状态页 A 层收敛（20261214 真机实测：375 高 2840px、13px×98 处、详情按钮 53×28、DSL 空块） ---- */
+/* 1) 没有内容的区块不显示：无 DSL 硬件的机型会留一个只有标题的空块 */
+#view .cbi-section:has(> div:empty):not(:has(> div:not(:empty))):not(:has(table,ul,dl,button)){display:none}
+/* 2) 「详情」按钮在触屏上补到 44px（视觉高度不变，靠负边距吸收） */
+@media (pointer:coarse){.td-detail{min-height:44px;margin-top:-8px;margin-bottom:-8px;padding:0 10px}}
+/* 注：原计划的「正文 13→14px」撤销——实测键值已经是 14px，13px 是「协议/地址」这类
+ * 行内标签（strong），属有意的小号辅助，不再上调。 */
 .td-detail:hover{background:var(--surface-2);color:var(--ink)}
 .td-detail .i{width:14px;height:14px;transform:rotate(90deg);transition:transform var(--base) var(--ease)}
 .td-detail[aria-expanded=true] .i{transform:rotate(-90deg)}
