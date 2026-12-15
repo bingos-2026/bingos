@@ -177,18 +177,22 @@ function scan(view) {
 	if (netSec) {
 		const body = netSec.querySelector(':scope > div') || netSec.lastElementChild;
 
-		/* 增量刷新②：卡片容器搬出 #view——#td-status 插到 #view 之前，stock 重建 #view 不碰它；
-		 * stock 原「网络」区块隐藏，避免与搬出的卡片重复显示 */
+		/* 卡片容器挂在 netSec（网络区块）内、stock 内容容器（body）之前：netSec 位于「存储」区块之后，
+		 * 位置天然正确；stock 轮询只 dom.content 更新 body 内容、不碰 netSec 与容器，卡片不会被冲掉；
+		 * netSec 的 h3「网络」标题 + .cbi-section 卡片外观即卡片的标题与外壳 */
 		let host = netHost;
 		if (!host || !host.isConnected) {
 			host = document.getElementById('td-status');
 			if (!host) {
 				host = E('div', { id: 'td-status' });
-				view.parentElement.insertBefore(host, view);
+				if (body) netSec.insertBefore(host, body);
+				else netSec.appendChild(host);
 			}
 			netHost = host;
 		}
-		netSec.style.display = 'none';
+		/* 隐藏 stock 原始网络内容（保留 h3 标题作卡片标题），显示我们的卡片 */
+		if (body) body.style.display = 'none';
+		netSec.style.display = '';
 
 		if (body) {
 			const CONN = {
