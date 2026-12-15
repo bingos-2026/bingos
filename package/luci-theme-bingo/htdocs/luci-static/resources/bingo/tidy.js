@@ -235,47 +235,22 @@ function scan(view) {
 		}
 	}
 
-	/* ---- 状态页顶部体检结论：先回答「机器好不好」，再给明细 ---- */
-	if (!view.querySelector('#td-sum')) {
+	/* ---- 温度 ≥75℃ 时值本身变色 + 悬停提示（双重编码，不只靠颜色） ---- */
+	{
 		const rows = {};
 		view.querySelectorAll('.tr').forEach(tr => {
 			if (tr.children.length == 2) rows[tr.children[0].textContent.trim()] = tr.children[1];
 		});
 
 		const tCell = rows[T('温度', 'Temperature')];
-		let tMax = 0;
 		if (tCell) {
 			const temps = [ ...tCell.textContent.matchAll(/([\d.]+)\s*(?:℃|°C)/g) ].map(m => parseFloat(m[1]));
-			tMax = temps.length ? Math.max(...temps) : 0;
+			const tMax = temps.length ? Math.max(...temps) : 0;
 			if (tMax >= 75) {
 				tCell.classList.add('td-hot');
 				tCell.title = T('温度偏高：检查散热与摆放位置', 'Running hot — check airflow and placement');
 			}
 		}
-
-		const uCell = rows[T('已运行时长', 'Uptime')];
-		const pb = view.querySelector('.cbi-progressbar[title]');
-		const mem = pb ? parseInt((/\((\d+)%\)/.exec(pb.getAttribute('title')) || [])[1], 10) : NaN;
-
-		/* 断网时不能只说「运行正常」：网络块里没有「已连接」就当断网 */
-		const netSec = [ ...view.querySelectorAll('.cbi-section') ]
-			.find(s => /^(网络|Network)/.test((s.querySelector('h3,h2') || {}).textContent || ''))
-		const netUp = netSec ? /已连接|Connected/.test(netSec.textContent) : null;
-
-		const facts = [];
-		if (uCell && uCell.textContent.trim()) facts.push(T('已开机 ', 'Up ') + uCell.textContent.trim());
-		if (tMax) facts.push(T('温度 ', 'Temp ') + Math.round(tMax) + '℃');
-		if (!isNaN(mem)) facts.push(T('内存 ', 'Mem ') + mem + '%');
-
-		let level = '', title = T('运行正常', 'All good');
-		if (netUp === false) { level = 'bad'; title = T('互联网未连接', 'Internet is down'); }
-		else if (tMax >= 75) { level = 'warn'; title = T('温度偏高', 'Running hot'); }
-
-		view.insertBefore(E('div', { class: 'td-sum' + (level ? ' ' + level : ''), id: 'td-sum' }, [
-			E('span', { class: 'td-dot' }),
-			E('b', {}, [ title ]),
-			E('span', { class: 's' }, [ facts.join(' · ') ])
-		]), view.firstChild);
 	}
 
 	/* device tables (clients, leases): MAC / DUID columns, host suffixes and addresses, Wi-Fi rate details, noise.

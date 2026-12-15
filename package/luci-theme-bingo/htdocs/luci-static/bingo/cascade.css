@@ -662,17 +662,7 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 }
 /* 无线接口用途小字：12px、次级墨色，跟在 SSID 下面，不抢正文 */
 .td-iface-use{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
-/* 状态页顶部体检结论：先回答「机器好不好」，明细在下面几块 */
-.td-sum{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px;padding:14px 16px;
-  background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r-md);box-shadow:var(--shadow)}
-.td-sum .td-dot{color:var(--ok-text)}
-.td-sum.warn .td-dot{color:var(--warn-text)}
-.td-sum.bad .td-dot{color:var(--bad-text)}
-.td-sum b{font:600 var(--fs-md)/1.3 var(--sans);color:var(--ink)}
-.td-sum .s{font-size:var(--fs-sm);color:var(--ink-2)}
-.td-sum.warn b{color:var(--warn-text)}
-.td-sum.bad b{color:var(--bad-text)}
-/* 温度 ≥75℃ 时值本身变色（色 + 顶部结论行的文字，双重编码，不只靠颜色） */
+/* 温度 ≥75℃ 时值本身变色（双重编码，不只靠颜色） */
 .td-hot{color:var(--warn-text);font-weight:600}
 /* ---- 状态页 A 层收敛（20261214 真机实测：375 高 2840px、13px×98 处、详情按钮 53×28、DSL 空块） ---- */
 /* 1) 没有内容的区块不显示：无 DSL 硬件的机型会留一个只有标题的空块 */
