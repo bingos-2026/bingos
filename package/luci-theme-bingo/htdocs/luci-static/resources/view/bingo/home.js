@@ -371,43 +371,10 @@ return view.extend({
 		this.s.wifi = wifi;
 		if (!box) return;
 
-		const radios = wifi.radios || {}, aps = wifi.aps || [];
+		const aps = wifi.aps || [];
 		const devs = k => k + ' ' + T('台', k == 1 ? 'client' : 'clients');
 		const guest = aps.find(a => (a.network || []).some(x => /guest/i.test(x)));
 		const shown = this.s.pwShown || (this.s.pwShown = {});
-
-		/* 每频段一块：频段 + Wi-Fi 名称 + 密码（默认掩码，可显示/复制）+ 台数与信道。
-		 * 双频合一时两个 radio 的 ssid/key 相同，仍按频段各列一块，用户能在同一处看到两个频段。 */
-		const band = r => {
-			const c = radios[r].config || {}, iw = (radios[r].iwinfo || {});
-			const on = radios[r].up && !c.disabled;
-			const width = String(c.htmode || '').replace(/^[A-Z]+/, '');
-			const mine = aps.filter(a => a.radio == r && a != guest);
-			/* 本频段自己的 SSID/密码：优先取该 radio 下第一个在线 AP，离线时取配置里的第一个 */
-			const ap = mine.find(a => a.up) || mine[0] || {};
-			const ssid = ap.ssid || c.ssid || '';
-			const key = ap.key || '';
-			const kid = ap.ifname || r;
-			const nm = td.bandName(c.band);
-			const meta = !on ? T('已关闭', 'Off')
-				: `${devs(mine.reduce((a, x) => a + x.stations.length, 0))} · ${T('信道', 'Ch')} ${iw.channel || c.channel || 'auto'}${width ? ` · ${width} MHz` : ''}`;
-			const pwRow = !key
-				? `<dd class="td-wifipw"><span class="k">${esc(T('密码', 'Password'))}</span><span class="v">${esc(T('无密码（开放网络）', 'Open network'))}</span></dd>`
-				: `<dd class="td-wifipw"><span class="k">${esc(T('密码', 'Password'))}</span>`
-					+ `<span class="v${shown[kid] ? ' on' : ''}">${shown[kid] ? esc(key) : '••••••••••'}</span>`
-					+ `<button class="td-icon-btn" type="button" data-act="eye" data-k="${esc(kid)}" aria-pressed="${shown[kid] ? 'true' : 'false'}" aria-label="${esc((shown[kid] ? T('隐藏', 'Hide') : T('显示', 'Show')) + ' ' + nm + ' ' + T('密码', 'password'))}">${icon(shown[kid] ? 'eye' : 'eye-off')}</button>`
-					+ `<button class="td-icon-btn" type="button" data-act="copy" data-k="${esc(kid)}" aria-label="${esc(T('复制', 'Copy') + ' ' + nm + ' ' + T('密码', 'password'))}">${icon('doc')}</button>`
-					+ `</dd>`;
-			return `<div class="td-wifiband${on ? '' : ' off'}">`
-				+ `<dt><span class="td-chip acc">${esc(nm)}</span>${ssid ? `<b class="td-kv-ssid">${esc(ssid)}</b>` : ''}</dt>`
-				+ pwRow
-				+ `<dd class="td-wifimeta">${esc(meta)}</dd>`
-				+ `</div>`;
-		};
-
-		const blocks = Object.keys(radios)
-			.sort((a, b) => String((radios[a].config || {}).band).localeCompare(String((radios[b].config || {}).band)))
-			.map(band);
 
 		/* 访客网络：默认展示的那一份——独立密码、与家里设备隔离，主操作是分享 */
 		let guestHtml = '';
@@ -429,11 +396,17 @@ return view.extend({
 				+ `<dd class="td-wifimeta">${esc(guest.up ? devs(guest.stations.length) + ' · ' + T('与家里网络隔离，看不到你家电脑和 NAS', 'Isolated from your home network') : '')}</dd></div></dl>`;
 		}
 
-		const homeHtml = blocks.length ? `<dl class="td-kv td-wifilist">${blocks.join('')}</dl>` : '';
-
-		/* 卡片只放访客那一份（20261214 用户定案：家里的主人网络收进「设置」页，不在首页暴露）。
-		 * 设备上没有访客接口时才回落到主人频段，避免卡片空着。 */
-		this.put(box, guestHtml || homeHtml);
+		/* 卡片只放访客那一份（20261214 用户定案：主人网络收进「设置」页，不在首页暴露）。
+		 * 真机实测：出厂不创建 wifi_guest2g/5g，所以「没有访客」是常态——
+		 * 必须给可操作的空态，绝不能回落去显示主人频段密码。 */
+		if (!guestHtml) {
+			guestHtml = `<div class="td-wifiempty">`
+				+ `<p>${esc(T('访客网络还没开启', 'Guest network is off'))}</p>`
+				+ `<p class="s">${esc(T('开了以后，朋友能上网，但看不到你家电脑和 NAS。', 'Turn it on so guests get online without seeing your devices.'))}</p>`
+				+ `<a class="btn primary" href="${L.url('admin/bingo/guest')}">${esc(T('开启访客网络', 'Turn on guest Wi-Fi'))}</a>`
+				+ `</div>`;
+		}
+		this.put(box, guestHtml);
 	},
 
 	/* ---------- Wi-Fi 卡交互：显示/隐藏密码、复制（事件委托，卡片重绘后仍有效） ---------- */
