@@ -21,9 +21,6 @@
         "hostapd.phy1-ap0": [
           "get_status"
         ],
-        "network": [
-          "getDevices"
-        ],
         "network.interface": [
           "dump",
           "status"
@@ -37,7 +34,8 @@
         ],
         "luci": [
           "getMountPoints",
-          "getTimezones"
+          "getTimezones",
+          "getBuiltinEthernetPorts"
         ],
         "uci": [
           "get"
