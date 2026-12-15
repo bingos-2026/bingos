@@ -186,7 +186,7 @@ function scan(view) {
 
 		if (tiles.length && body) {
 			const inUse = tiles.filter(t => t.up).length;
-			body.appendChild(E('div', { class: 'td-sub' }, [
+			body.appendChild(E('div', { class: 'td-portsub' }, [
 				E('span', {}, [ T('端口', 'Ports') ]),
 				E('em', {}, [ T(`${inUse} / ${tiles.length} 已接网线`, `${inUse} of ${tiles.length} in use`) ])
 			]));

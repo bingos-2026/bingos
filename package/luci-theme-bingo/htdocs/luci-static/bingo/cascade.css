@@ -639,10 +639,10 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-sec-h{display:flex;align-items:center;gap:8px}
 .td-detail{margin-left:auto;display:inline-flex;align-items:center;gap:2px;height:28px;padding:0 4px 0 8px;border:0;border-radius:10px;background:none;color:var(--ink-3);font:500 12.5px/1 var(--sans);cursor:pointer;transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}
 /* 端口并进「网络」块：分隔标题 + 主题既有瓦片语言（.td-port），不新造视觉 */
-.td-sub{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+.td-portsub{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
   margin:18px 0 10px;padding-top:14px;border-top:1px solid var(--line-soft);
   font-size:var(--fs-sm);color:var(--ink-3)}
-.td-sub em{font-style:normal}
+.td-portsub em{font-style:normal}
 .td-netports{display:flex;flex-wrap:wrap;gap:8px;margin:0}
 /* 这里比首页宽一点：状态页要放得下「速率 · 收发流量」 */
 .td-netports .td-port{flex:1 1 150px;min-width:150px}
