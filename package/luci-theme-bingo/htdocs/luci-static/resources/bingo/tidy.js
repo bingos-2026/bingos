@@ -344,7 +344,7 @@ function scan(view) {
 					rx: lanStats && lanStats.rx_bytes, tx: lanStats && lanStats.tx_bytes,
 					rxp: lanStats && lanStats.rx_packets, txp: lanStats && lanStats.tx_packets
 				};
-				const fieldsHost = E('div', { class: 'td-net-fields td-x' }, []);
+				const fieldsHost = E('div', { class: 'td-net-fields' }, []);
 				const wanUp = wanPort ? !!wanPort.carrier : !!wanIf.up;
 				const lanUp = lanPorts.some(p => p.carrier) || !!lanIf.up;
 				const wanGrp = wanIf ? group(T('互联网', 'Internet'), fieldsOf(wanIf, wanPort), wanUp) : null;
@@ -357,7 +357,7 @@ function scan(view) {
 				if (wanGrp) { wanGrp.style.gridColumn = `1 / span ${wanPorts.length || 1}`; fieldsHost.appendChild(wanGrp); }
 				if (lanGrp) { lanGrp.style.gridColumn = `span ${lanPorts.length || 1}`; fieldsHost.appendChild(lanGrp); }
 				wrap.appendChild(fieldsHost);
-				if (num) wrap.appendChild(E('p', { class: 'td-net-foot td-x' }, [ T('活动连接 ', 'Connections ') + num ]));
+				if (num) wrap.appendChild(E('p', { class: 'td-net-foot' }, [ T('活动连接 ', 'Connections ') + num ]));
 
 				/* 定时刷新（模块级 timer 只建一次；卡片移除即停止，下次 build 复用） */
 				if (!netTimer) {
