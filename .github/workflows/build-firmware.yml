@@ -16,7 +16,9 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # ubuntu-latest 已于 2026-11 切到 26.04，其 coreutils 默认改用 uutils(Rust 版)，
+    # install --version 输出不含 "GNU"，导致 OpenWrt prereq 检查失败，须固定 24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
       - name: Checkout
