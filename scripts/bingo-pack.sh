@@ -23,7 +23,7 @@ case "$1" in
 esac
 DEV=${DEV:-tenhot_wr3000k-v2}
 case "$DEV" in
-    tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="immortalwrt-mediatek-filogic-$DEV-squashfs-sysupgrade.bin immortalwrt-mediatek-filogic-$DEV-squashfs-factory.bin immortalwrt-mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
+    tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="*mediatek-filogic-$DEV-squashfs-sysupgrade.bin *mediatek-filogic-$DEV-squashfs-factory.bin *mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
     *) echo "未知机型: $DEV"; exit 1 ;;
 esac
 STAMP_FILE="$TOPD/.bingo-pack-stamp"
@@ -82,9 +82,11 @@ OUT=$TOPD/bin/targets/$TGTDIR
 if [ -d "$OUT" ] && [ "$MODE" != "--no-build" ]; then
     DEST=$TOPD/bin/targets/$TGTDIR/bingos
     mkdir -p "$DEST"
-    for f in $IMGS; do
-        f="$OUT/$(basename "$f")"
-        [ -e "$f" ] || continue
+    for pat in $IMGS; do
+        # VERSIONOPT 开启后镜像名带版本号前缀（immortalwrt-<ver>-<hash>-mediatek-...），
+        # 用 glob 匹配并按 mtime 取最新，避免拷到残留的旧名镜像（20261216 实测坑）
+        f=$(ls -t "$OUT"/$pat 2>/dev/null | head -1)
+        [ -n "$f" ] && [ -e "$f" ] || continue
         base=$(basename "$f")
         kind=$(echo "$base" | grep -q factory && echo factory || { echo "$base" | grep -q initramfs && echo initramfs || echo sysupgrade; })
         cp -f "$f" "$DEST/BingOS_WR_V$T-$DEV-$kind.bin"
