@@ -1,0 +1,83 @@
+# 每次 push 到 WR3000K_V2_padavanonly 自动构建固件并发布 GitHub Release
+# 固件版本名 BingOS_WR_V<时间戳>，由 scripts/bingo-pack.sh 生成
+# 首次构建约 2~4 小时（云端下载工具链 + 全量编译），后续 dl 缓存命中会更快
+name: Build & Release Firmware
+
+on:
+  push:
+    branches: [ WR3000K_V2_padavanonly ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Shanghai   # 版本号时间戳用北京时间（与本地出包一致）
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 清理磁盘空间
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/powershell /usr/local/share/chromium \
+            /usr/local/lib/node_modules /opt/hostedtoolcache 2>/dev/null || true
+          sudo apt-get clean
+          df -h
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3 python3-dev python3-pip rsync unzip zlib1g-dev file wget \
+            libelf-dev squashfs-tools
+
+      - name: 缓存 dl 源码包
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: dl-${{ hashFiles('feeds.conf.default') }}-${{ runner.os }}-v1
+
+      - name: 更新 feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 固化 feeds 改动（去 bootstrap）
+        run: ./scripts/fix-feeds.sh
+
+      - name: 生成 .config
+        run: make defconfig
+
+      - name: 构建固件
+        run: ./scripts/bingo-pack.sh tenhot_wr3000k-v2
+
+      - name: 收集产物
+        run: |
+          V=$(cat .bingo-pack-stamp)
+          echo "VERSION=BingOS_WR_V$V" >> "$GITHUB_ENV"
+          mkdir -p release
+          cp bin/targets/mediatek/filogic/bingos/*.bin release/ 2>/dev/null || true
+          cp bin/packages/aarch64_cortex-a53/base/luci-theme-bingo_*.ipk release/ 2>/dev/null || true
+          ls -la release/
+
+      - name: 上传 Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION }}
+          files: release/*
+          generate_release_notes: true
+          body: |
+            固件版本: ${{ env.VERSION }}
+            机型: tenhot_wr3000k-v2（MT7981B）
+            产物: sysupgrade / factory / initramfs 三镜像 + luci-theme-bingo 主题包 ipk
+            （构建详情见本仓库 Actions）
