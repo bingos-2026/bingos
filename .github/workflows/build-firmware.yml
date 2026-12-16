@@ -60,6 +60,11 @@ jobs:
       - name: 生成 .config
         run: make defconfig
 
+      - name: 编译 host 工具与工具链
+        # cmake/ninja 等 host 工具由 tools/install 提供；bingo-pack.sh 的单包编译
+        # 不会自动触发 tools，全新环境会因缺 cmake 导致 host 包(usign/fwtool)失败
+        run: make tools/install toolchain/install -j$(nproc)
+
       - name: 构建固件
         run: ./scripts/bingo-pack.sh tenhot_wr3000k-v2
 
