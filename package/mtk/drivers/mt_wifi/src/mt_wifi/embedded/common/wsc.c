@@ -13260,7 +13260,7 @@ VOID WscCheckPeerDPID(
 		pWscIE = &WscIE;
 
 		if (Len < (be2cpu16(pWscIE->Length) + 4)) {
-			MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_WPS, DBG_LVL_ERROR,
+			MTWF_DBG(pAd, DBG_CAT_SEC, CATSEC_WPS, DBG_LVL_INFO,
 				"unexpected WSC IE Length(%u)\n", be2cpu16(pWscIE->Length));
 			break;
 		}
