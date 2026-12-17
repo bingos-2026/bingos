@@ -41,15 +41,14 @@ echo "==> BingOS_WR_V$T"
 REL=package/base-files/files/etc/openwrt_release
 
 if [ "$MODE" != "--pack-only" ]; then
-    # 1) 写版本：DISTRIB_DESCRIPTION 定为字面版本号（无 % 占位符，VERSION_SED_SCRIPT 原样保留）
-    sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='BingOS_WR_V$T'#" "$REL"
-    grep DISTRIB_DESCRIPTION "$REL"
+    # 1) 版本串不注入（20261214 用户定案「与 padavanonly 固件一致」）：
+    #    openwrt_release 的 DISTRIB_DESCRIPTION 与 os-release 的 OPENWRT_RELEASE 都留给
+    #    VERSION_SED_SCRIPT 生成 '%D %V %C' → ImmortalWrt 24.10.6 <revision>，
+    #    第三方包/脚本按官方发行版识别才不会误判。出货号由镜像名与 banner 体现。
+    echo "版本串（上游默认）: $(grep DISTRIB_DESCRIPTION "$REL")"
 
-    # 1b) banner 版本行同步为 BingOS_WR_V$T（SSH/串口登录横幅）
+    # 1b) banner 版本行同步为 BingOS_WR_V$T（SSH/串口登录横幅；品牌与出货号在此体现）
     sed -i "s#^ BingOS_WR_V.*# BingOS_WR_V$T#" package/base-files/files/etc/banner
-
-    # 1c) os-release 的 OPENWRT_RELEASE 同步（ubus system board → 页面固件版本真正源头）
-    sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"BingOS_WR_V$T\"#" package/base-files/files/usr/lib/os-release
 
     # 1d) 主题打包版本 Bingo_V<yyyyMMddHHMM> 注入 common.js（总览页「主题版本」行）
     sed -i "s#^const BUILD = 'Bingo_V0';#const BUILD = 'Bingo_V$T';#" \
@@ -71,9 +70,9 @@ if [ "$MODE" != "--pack-only" ]; then
     fi
 
     # 4) 还原模板（git 不留 diff；已编好的 rootfs/镜像不受影响）
-    sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='%D %V %C'#" "$REL"
+    #    注意：DISTRIB_DESCRIPTION / OPENWRT_RELEASE 已不再注入，无需还原
+    #    （20261214 定案：版本串与 padavanonly 发行版一致）
     sed -i "s#^ BingOS_WR_V.*# BingOS_WR_V0#" package/base-files/files/etc/banner
-    sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"BingOS_WR_V0\"#" package/base-files/files/usr/lib/os-release
     sed -i "s#^const BUILD = 'Bingo_V.*';#const BUILD = 'Bingo_V0';#" \
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 fi
