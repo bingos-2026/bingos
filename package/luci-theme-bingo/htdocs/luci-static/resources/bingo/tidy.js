@@ -12,7 +12,12 @@
  */
 
 const T = td.T, icon = td.icon;
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+/* 频段口径跟 common.js 的 bandFull 一致（独立出现时带「频段」）；
+ * 真实频率（如「信道 13 · 2.472 GHz」）里的 GHz 是单位，保留。 */
+const BAND = {
+	'2g': T('2.4G 频段', '2.4 GHz'), '5g': T('5G 频段', '5 GHz'),
+	'6g': T('6G 频段', '6 GHz'), '60g': T('60G 频段', '60 GHz'),
+};
 let W;
 
 function words(list) { return new Set(list.map(s => _(s))); }
@@ -21,12 +26,14 @@ function dict() {
 	return W ??= {
 		item: words([ 'MAC', 'MAC address', 'BSSID', 'Mode', 'RX', 'TX', 'Gateway', 'DNS', 'Expires', 'Device', 'Type',
 		              'Tx-Power', 'Noise', 'Country', 'Prefix Delegated' ]),
+		drop: words([ 'Associations' ]),   // 彻底移除：无线卡片「在线无线终端 / 关联数」不显示
 		v6: words([ 'IPv6', 'IPv6-PD' ]),          // hidden only when the same list already has an IPv4 address
 		v4: words([ 'IPv4', 'Address' ]),
 		row: words([ 'Architecture', 'Target Platform', 'Kernel Version', 'Load Average', 'Buffered', 'Cached' ]),
 		col: words([ 'MAC address', 'DUID' ]),
 		host: words([ 'Host', 'Hostname' ]),
 		fw: _('Firmware Version'),
+		temp: words([ 'Temperature' ]),
 		noise: new RegExp(`\\s*/\\s*${_('Noise')}\\s*$`)   // the "Signal / Noise" header
 	};
 }
@@ -62,7 +69,14 @@ function list(box, w) {
 
 	items.forEach(e => {
 		const l = label(e);
-		if (w.item.has(l) || (has4 && w.v6.has(l))) hide(e);
+		const val = l ? e.textContent.trim().slice(l.length).replace(/^[:：]\s*/, '') : '';
+		if (l && w.drop.has(l)) {
+			const b = e.closest('.ifacebadge');
+			if (b && /^\d+$/.test(val)) b.dataset.assoc = val;   /* 关联数先记下，供无线卡片「N 在线」徽章 */
+			e.remove();                                          /* 彻底移除：在线无线终端 / 关联数不显示 */
+		}
+		else if (l && /^[-–—]$/.test(val)) hide(e);       /* 「关联数: -」这类空值不占行 */
+		else if (w.item.has(l) || (has4 && w.v6.has(l))) hide(e);
 		else if (l) fold(e, /\s+\([^()]*\)\s*$/);   // "149 (5.745 GHz)", "WPA2 PSK (CCMP)"
 	});
 
@@ -83,6 +97,13 @@ function scan(view) {
 	const w = dict(), out = [];
 	const mark = el => el && out.push(el);
 
+	/* 增量刷新①：stock 轮询降频到 ≥15s（L.Poll 包装，标签页隐藏时 LuCI 自动暂停） */
+	if (L.Poll && !L.Poll.__tdPatched) {
+		const add = L.Poll.add;
+		L.Poll.add = (fn, period) => add.call(L.Poll, fn, Math.max(Number(period) || 0, 15));
+		L.Poll.__tdPatched = true;
+	}
+
 	new Set([ ...view.querySelectorAll('span.nowrap') ].map(e => e.parentNode)).forEach(box => box.closest('.cbi-tooltip') || list(box, w));
 	view.querySelectorAll('span.nowrap.td-x, .ifacebadge.td-x').forEach(mark);
 
@@ -92,10 +113,105 @@ function scan(view) {
 		if (c.length != 2) return;
 		const k = c[0].textContent.trim();
 		if (w.row.has(k)) mark(hide(tr));
-		else if (k == w.fw) mark(fold(c[1], /^\S+\s+\S+(\s.+)$/s));   // keep "OpenWrt 24.10.5"
+		else if (k == w.fw) {
+			/* 版本串形如「BingOS_WR_V202612142124 / LuCI …」时第二个 token 是斜杠，
+			 * 旧正则把它当版本号留在外面 → 折叠后行尾悬空一个「/」。 */
+			const v = c[1].textContent;
+			mark(fold(c[1], /\s+\/[\s\S]*$/.test(v) ? /\s+\/[\s\S]*$/ : /^\S+\s+\S+(\s.+)$/s));
+		}
 	});
 
-	/* device tables (clients, leases): MAC / DUID columns, host suffixes and addresses, Wi-Fi rate details, noise.
+	/* ---- 状态页：温度去重、时长中文化、无线 radio 名换成人话 ---- */
+
+	/* 温度串由提供方拼装，形如「CPU: 68.0°C, WiFi: 56°C 56°C」：
+	 * 两个 Wi-Fi 温度既没标频段、又重复了一次。这里重排成「CPU 68℃ · Wi-Fi 56℃」。 */
+	view.querySelectorAll('.tr').forEach(tr => {
+		const c = tr.children;
+		if (c.length != 2 || !w.temp.has(c[0].textContent.trim())) return;
+		const v = c[1].textContent;
+		const cpu = /CPU\s*[: ]\s*([\d.]+)\s*°C/i.exec(v);
+		const rest = [...v.matchAll(/([\d.]+)\s*°C/g)].map(m => m[1]).slice(cpu ? 1 : 0);
+		const uniq = [ ...new Set(rest) ];
+		const parts = [];
+		if (cpu) parts.push(`CPU ${cpu[1]}℃`);
+		if (uniq.length) parts.push(`Wi-Fi ${uniq.join(' / ')}℃`);
+		if (parts.length) c[1].textContent = parts.join(' · ');
+		/* 最高温度 ≥75℃：值标橙 + 一句提示（色 + 文字双重编码，不只靠颜色） */
+		const maxT = Math.max(0, ...parts.join(' ').match(/[\d.]+/g)?.map(Number) || []);
+		if (maxT >= 75) {
+			c[1].classList.add('td-hot');
+			c[1].title = T('温度偏高：检查散热与摆放位置', 'Running hot — check airflow and placement');
+		}
+	});
+
+	/* 中文环境下把「13h 3m 29s」「2d 4h」换成人话；英文环境不动 */
+	if ((document.documentElement.lang || '').startsWith('zh')) {
+		const human = t => t.replace(/(?:(\d+)\s*d\s*)?(?:(\d+)\s*h\s*)?(?:(\d+)\s*m\s*)?(\d+)\s*s\b/g,
+			(m, d, h, mi, sec) => {
+				const p = [];
+				if (d && d != '0') p.push(`${d} 天`);      /* 0 天 / 0 小时不写出来 */
+				if (h && h != '0') p.push(`${h} 小时`);
+				if (mi && mi != '0') p.push(`${mi} 分`);
+				if (!p.length) p.push(`${sec} 秒`);
+				return p.join(' ');
+			});
+		/* 走文本节点：「已连接: 13h 2m 49s」这种时长挂在带子元素的 span 里，
+		 * 按元素处理会漏掉，而整串重写又会冲掉已折叠的 .td-x 结构 */
+		const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT, {
+			acceptNode: n => /\d\s*h\s*\d+\s*m/.test(n.data) && !n.parentElement.closest('script,style')
+				? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
+		});
+		for (let n = walker.nextNode(); n; n = walker.nextNode()) n.data = human(n.data);
+	}
+
+	/* 区块标题与查找工具（网络卡片 / DHCP 租约 / 无线用途共用） */
+	const titleOf = s => ((s.querySelector('h3,h2,legend') || {}).textContent || '').trim();
+	const hasTitle = (s, list) => list.some(t => titleOf(s).startsWith(t));
+	const secs = () => [ ...view.querySelectorAll('.cbi-section') ];
+
+	/* 状态页「网络」区块整体移除：有线接口详情已迁到「有线接口」页（admin/bingo/wired） */
+	secs().filter(s => hasTitle(s, [ ...words([ 'Network' ]) ])).forEach(s => s.remove());
+	/* 已分配的 DHCP 租约：设备页有完整列表，状态页不再重复 */
+	secs().filter(s => /租约|Lease/i.test(titleOf(s))).forEach(s => s.remove());
+	/* 独立「端口状态」区块已并入「有线接口」页（端口图标条 + 详情行 + hover 统计），原区块删除 */
+	secs().filter(s => /端口状态|Port status/i.test(titleOf(s))).forEach(s => s.remove());
+
+	/* 状态页「无线」区块整体移除：无线接口详情已迁到「无线接口」页（admin/bingo/wireless） */
+	secs().filter(s => hasTitle(s, [ ...words([ 'Wireless' ]) ])).forEach(s => s.remove());
+
+	/* ---- 状态页：存储区块进度条颜色预警（>85% 黄、>95% 红）---- */
+	{
+		const storageSec = secs().find(s => hasTitle(s, [ ...words([ 'Storage' ]) ]));
+		if (storageSec) {
+			storageSec.querySelectorAll('.cbi-progressbar').forEach(pg => {
+				const fill = pg.querySelector(':scope > div');
+				if (!fill) return;
+				const pct = parseFloat(fill.style.width);
+				if (isNaN(pct)) return;
+				if (pct >= 95) pg.classList.add('td-pc-crit');
+				else if (pct >= 85) pg.classList.add('td-pc-warn');
+			});
+		}
+	}
+
+	/* ---- 状态页：设备 MAC 补到「系统」区块（从 br-lan device status 取）---- */
+	{
+		const devStatus = L.rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+		L.resolveDefault(devStatus('br-lan'), {}).then(d => {
+			if (!view.isConnected) return;
+			const mac = d && d.macaddr;
+			const sys = [ ...view.querySelectorAll('.cbi-section') ]
+				.find(s => /^(系统|System)/.test((((s.querySelector('h3,h2') || {}).textContent) || '').trim()));
+			const table = sys && sys.querySelector('.table');
+			if (!mac || !table || table.querySelector('.td-mac-row')) return;
+			table.appendChild(E('tr', { class: 'tr td-mac-row' }, [
+				E('td', { class: 'td left', width: '33%' }, [ T('设备 MAC', 'MAC address') ]),
+				E('td', { class: 'td left' }, [ mac ])
+			]));
+		});
+	}
+
+		/* device tables (clients, leases): MAC / DUID columns, host suffixes and addresses, Wi-Fi rate details, noise.
 	 * Tables without a host column (neighbours, device config) are about those addresses, so they stay. */
 	const named = new Set([ ...view.querySelectorAll('.th') ].filter(th => w.host.has(th.textContent.trim())).map(th => th.closest('.table')));
 	view.querySelectorAll('.th').forEach(th => named.has(th.closest('.table')) && w.col.has(th.textContent.trim()) ? mark(hide(th)) : mark(fold(th, w.noise)));
@@ -212,8 +328,15 @@ return baseclass.extend({
 		const view = document.getElementById('view');
 		/* the theme's own pages are already plain; the home page repaints every 2 s and need not be rescanned */
 		if (!view || /^admin-(home|clients|apps|system-appearance)$/.test(document.body.dataset.page || '')) return;
-		let queued = false;
-		const run = () => { queued = false; scan(view); };
+		let queued = false, last = 0;
+		const run = () => {
+			queued = false;
+			/* 去抖：同帧/短窗口内的多次 DOM 变化合并为一次 scan，避免自触发重扫拖慢首屏 */
+			const now = performance.now();
+			if (now - last < 250) return;
+			last = now;
+			scan(view);
+		};
 		new MutationObserver(() => queued || (queued = true, requestAnimationFrame(run)))
 			.observe(view, { childList: true, subtree: true });
 		run();

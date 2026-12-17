@@ -34,7 +34,9 @@
         ],
         "luci": [
           "getMountPoints",
-          "getTimezones"
+          "getTimezones",
+          "getBuiltinEthernetPorts",
+          "getConntrackList"
         ],
         "uci": [
           "get"
@@ -147,6 +149,9 @@
           "read"
         ],
         "/tmp/bingo-led.result": [
+          "read"
+        ],
+        "/tmp/bingo-port-link": [
           "read"
         ]
       },
@@ -286,6 +291,9 @@
           "exec"
         ],
         "/usr/libexec/bingo-tailscale.sh": [
+          "exec"
+        ],
+        "/usr/libexec/bingo-wps.sh": [
           "exec"
         ]
       }
