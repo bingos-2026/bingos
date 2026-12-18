@@ -64,10 +64,69 @@ jobs:
         # bingo-pack.sh 是增量出包脚本：其单包编译不会自动触发 tools 与内核 prepare，
         # 全新环境须先编译好 tools/toolchain/内核，否则 host 包缺 cmake、
         # 内核模块(如 gpio-button-hotplug)缺 $(LINUX_DIR)/.config 而瞬间失败
-        run: make tools/install toolchain/install target/linux/compile -j$(nproc)
+        # pipefail+tee：全量日志落盘，失败时「编译详情」步骤与 artifact 可查
+        run: |
+          set -o pipefail
+          make tools/install toolchain/install target/linux/compile -j$(nproc) 2>&1 | tee build-toolchain.log
 
       - name: 构建固件
-        run: ./scripts/bingo-pack.sh tenhot_wr3000k-v2
+        run: |
+          set -o pipefail
+          ./scripts/bingo-pack.sh tenhot_wr3000k-v2 2>&1 | tee build-firmware.log
+
+      - name: 编译详情（失败时输出到步骤日志）
+        if: failure()
+        run: |
+          echo "===== 失败上下文收集 $(date '+%F %T') ====="
+          for f in build-toolchain.log build-firmware.log; do
+            if [ -f "$f" ]; then
+              echo "----- $f 最后 300 行 -----"
+              tail -n 300 "$f"
+              echo "----- $f 错误行（error/fail，最多 80 条）-----"
+              grep -n -iE 'error[: ]|make.*Error [0-9]|failed|fatal' "$f" | tail -n 80 || echo "（无 error 关键字命中）"
+            fi
+          done
+          echo "===== OpenWrt 包级日志（package/*/logs、target/*/logs）====="
+          LOGDIRS=$(find package target -type d -name logs 2>/dev/null | head -10)
+          if [ -n "$LOGDIRS" ]; then
+            for d in $LOGDIRS; do
+              for lf in "$d"/*.txt; do
+                [ -f "$lf" ] || continue
+                echo "----- $lf 最后 100 行 -----"
+                tail -n 100 "$lf"
+              done
+            done
+          else
+            echo "（无包级 logs 目录）"
+          fi
+          echo "===== .config 关键项 ====="
+          grep -E '^CONFIG_TARGET|^CONFIG_PACKAGE_luci-theme-bingo|^CONFIG_PACKAGE_base-files' .config 2>/dev/null || echo "（无 .config）"
+          echo "===== 磁盘 ====="
+          df -h
+
+      - name: 上传编译详情
+        # 成功失败都传：完整构建日志 + 包级日志 + .config，网页端随时可下载追查
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-details-r${{ github.run_number }}
+          path: |
+            build-toolchain.log
+            build-firmware.log
+            .config
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: 上传 OpenWrt 包级日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-logs-r${{ github.run_number }}
+          path: |
+            package/**/logs/
+            target/**/logs/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 收集产物
         run: |
@@ -77,6 +136,17 @@ jobs:
           cp bin/targets/mediatek/filogic/bingos/*.bin release/ 2>/dev/null || true
           cp bin/packages/aarch64_cortex-a53/base/luci-theme-bingo_*.ipk release/ 2>/dev/null || true
           ls -la release/
+          {
+            echo "## 编译详情 BingOS_WR_V$V"
+            echo ""
+            echo "| 产物 | 大小 |"
+            echo "|---|---|"
+            for f in release/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+            echo ""
+            echo "- 工具链日志: build-toolchain.log，共 $(wc -l < build-toolchain.log 2>/dev/null || echo '?') 行"
+            echo "- 固件日志: build-firmware.log，共 $(wc -l < build-firmware.log 2>/dev/null || echo '?') 行"
+            echo "- 完整日志见 artifact build-details-r${{ github.run_number }}；失败时另有 pkg-logs-r${{ github.run_number }}（OpenWrt 包级日志）"
+          } >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: 上传 Releases
         uses: softprops/action-gh-release@v2
