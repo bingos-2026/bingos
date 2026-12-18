@@ -147,6 +147,9 @@
 		compatible = "spi-nand";
 		reg = <0>;
 		spi-max-frequency = <52000000>;
+		/* NAND 标称容量（含坏块保留区）：bingo 主题「设备信息-存储」容量口径数据源
+		 * （运行时经 /sys/firmware/devicetree 读取，self-define 属性驱动会忽略） */
+		nand-chip-size = /bits/ 64 <0x08000000>;  /* 128 MB */
 
 		spi-cal-enable;
 		spi-cal-mode = "read-data";
