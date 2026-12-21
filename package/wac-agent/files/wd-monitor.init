@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# wd-monitor —— WAC 独立看门狗 procd 服务（v4.0 §6.5）
+# START=96：先于 wac-agent(99) 起来，避免 agent 首启卡死无人看。
+# 窗口互斥在组件内实现（读 /tmp/wac.window），procd 层不做。
+
+USE_PROCD=1
+START=96
+STOP=20
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /bin/sh /usr/sbin/wd-monitor
+	procd_set_param respawn 3600 5 5
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	# 清理判死中间态，防止残留 restarts 计数跨启误判
+	:
+}

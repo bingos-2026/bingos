@@ -1,0 +1,16 @@
+wac-agent M2a 运行时文件说明（/etc/wac/，overlay 持久区）
+  managed            —— 托管标志（json: ac_id/ts）；存在=被 AC 托管（托管硬锁开启）
+  desired.json       —— AC 最近一次下发的配置 payload（含 desired_hash；自愈漂移比对基准）
+  cmd.cache.json     —— cmd 幂等缓存（最近 32 条 id+result，重启重放不重执行，v2.1 §4.3）
+  last_reboot_reason —— 看门狗整机 reboot 前写入 watchdog（hello 上报后清除，AC 免离线告警）
+  wd.counts          —— wd-monitor 整机 reboot 时间戳流水（1h 窗口衰减，决议 M 防风暴）
+  wd.snapshot.*      —— 整机 reboot 前的 logread 快照（保留最近 5 份）
+  wireless.bak       —— 最近一次配置下发前的 wireless uci 备份（回滚源）
+  fallback.day       —— 兜底 SSID 当日窗口使用记录（每日最多一窗口，§6.6）
+
+/tmp 运行态（volatile）
+  /tmp/wac_agent.heartbeat —— agent 30s 原子写心跳（wd-monitor 判活输入）
+  /tmp/wac.window          —— 预期不可达窗口标志（"type deadline"；存在期间 wd-monitor 挂起判活）
+  /tmp/wac.wd.event        —— wd-monitor 只告警事件（reboot 达限，agent event 上报）
+
+注意：本文件属包内容物，勿放凭据；发现通道 secret 在 /etc/config/wac-agent discovery 段。

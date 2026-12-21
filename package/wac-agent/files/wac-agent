@@ -1,61 +1,685 @@
 #!/usr/bin/lua
 --[[
-  wac-agent —— BingOS WAC AP 侧代理（M1b 骨架）
-  方案基线：v4.0 整合定稿 + v4.1/v4.3 增补（决议 W：AP 套件仅 AP 模式）
-  骨架职责（M1b 出口口径）：
-    1. procd 托管的服务壳（respawn 管进程死亡），uci 开关（wac-agent.main.enabled）
-    2. ubus 对象 wac-agent 的 status 方法（sn/managed/proto_ver/运行态）
-    3. 30s 原子写 /tmp/wac_agent.heartbeat —— v4.0 §6.5 独立 wd-monitor 的判活输入
-  非骨架职责（后续里程碑）：
-    三级发现 / MQTT hello+claim / 配置七域落地+rollback timer / 弱信号剔除 /
-    兜底 SSID+mini-DHCP / 托管硬锁 —— M2a；mtwifi 适配与能力探测 —— M2b
+  wac-agent —— BingOS WAC AP 侧代理（M2a，mac80211 路线 + mtwifi 适配stub）
+  方案基线：v4.0 整合定稿（决议 W：AP 套件仅 AP 模式）+ v2.1 §4/§7 协议 + v4.3 增补登记
+  职责（M2a 出口口径）：
+    1. 三级发现①DHCP网关优先②UDP13581广播(签名,sha256简化)③mDNS二期
+    2. MQTT 客户端(lua-mosquitto)：hello/LWT/status retained/clients 去抖(集合差异+RSSI>5dB+IP/主机名, 5s最小间隔, 60s分片全量)/event 限速/result
+    3. 配置自愈(P0-6)：备份→合并→wifi reload 60s超时→校验(radio up+SSID,加密粗配)→回滚；applied_hash 按落地值(Q2)；key 不进 hash、key_ver 进(Q1)
+    4. cmd 幂等缓存32条；reboot/reset/upgrade 设预期不可达窗口(§6.4)；claim 发证即关默认SSID(§6.2/决议I)；release 无线整体恢复出厂(§6.3/决议L)
+    5. 托管硬锁：managed 期间自愈漂移(每60s比对, 5min 限速)
+    6. 兜底 SSID+mini-DHCP(§6.6)：broker 失联30min, 每日一窗口, 192.168.99.1/24 隔离
+    7. 弱信号剔除(-70dBm, mac80211 hostapd del_client; mtwifi M2b)
+    8. 30s 原子心跳 + ubus status 对象
+  mtwifi 深度适配(密码错误事件/信道评分/txpower档位)——M2b 能力探测关口(§7)
 ]]
 
-local ubus = require "ubus"
-local uloop = require "uloop"
-local uci = require "uci"
+local ubus   = require "ubus"
+local uloop  = require "uloop"
+local uci    = require "uci"
+local cjson  = require "cjson"
+local ok_mqtt, mosquitto = pcall(require, "mosquitto")
 
--- 协议版本：与 /etc/config/wac-agent 的 proto_ver 对齐，登记表见
--- solution/ap-manager/WAC协议增补登记-v4.3-hash白名单与proto_ver.md
-local PROTO_VER = 1
-local VERSION = "0.1"
-local HEARTBEAT_PATH = "/tmp/wac_agent.heartbeat"
-local HEARTBEAT_INTERVAL = 30000  -- ms（v4.0 §6.5 心跳周期口径）
+local PROTO_VER  = 1
+local VERSION    = "0.2"
+local HB_PATH    = "/tmp/wac_agent.heartbeat"
+local HB_MS      = 30000
+local DIR        = "/etc/wac"
+local WINDOW     = "/tmp/wac.window"
 
-local function log(msg)
-	os.execute("logger -t wac-agent '" .. tostring(msg) .. "'")
-end
+-- ---------------------------------------------------------------- helpers
+local function log(m) os.execute("logger -t wac-agent '" .. tostring(m):gsub("'", "") .. "'") end
+local function readf(p) local f = io.open(p, "r"); if not f then return nil end; local d = f:read("*a"); f:close(); return d end
+local function writef(p, d) local f = io.open(p, "w"); if not f then return false end; f:write(d); f:close(); return true end
+local function shell(c) local f = io.popen(c .. " 2>&1"); local d = f:read("*a"); f:close(); return d end
 
 local cursor = uci.cursor()
+
 if cursor:get("wac-agent", "main", "enabled") == "0" then
-	log("disabled by uci, exiting")
-	os.exit(0)
+	log("disabled by uci, exiting"); os.exit(0)
 end
 
--- SN 来源（M2a 定：产测区/board.json），骨架阶段取 uci 占位
-local sn = cursor:get("wac-agent", "main", "sn") or "unknown"
+local sn       = cursor:get("wac-agent", "main", "sn") or "unknown"
+local base_t   = cursor:get("wac-agent", "main", "base_topic") or "wac/ap"
+local DISC     = {
+	port  = tonumber((cursor:get("wac-agent", "discovery", "udp_port")) or "13581"),
+	secret= cursor:get("wac-agent", "discovery", "secret") or "wac-discovery-secret",
+	gw_to = tonumber((cursor:get("wac-agent", "discovery", "gw_timeout_s")) or "10"),
+}
+local FB = {
+	enabled = cursor:get("wac-agent", "fallback", "enabled") ~= "0",
+	after   = (tonumber((cursor:get("wac-agent", "fallback", "after_min"))) or 30) * 60,
+	ssid    = cursor:get("wac-agent", "fallback", "ssid"),
+	psk     = cursor:get("wac-agent", "fallback", "psk"),
+	ip      = cursor:get("wac-agent", "fallback", "net_ip") or "192.168.99.1",
+	mask    = cursor:get("wac-agent", "fallback", "net_mask") or "255.255.255.0",
+}
+local FACT = {
+	ssid = cursor:get("wac-agent", "factory", "ssid") or "BingOS-Factory",
+	psk  = cursor:get("wac-agent", "factory", "psk")  or "FactoryPSK",
+}
+local KICK = {
+	enabled = cursor:get("wac-agent", "kick", "enabled") ~= "0",
+	rssi    = tonumber((cursor:get("wac-agent", "kick", "rssi_thr")) or "-70"),
+}
 
 local start_time = os.time()
+local ubus_conn = ubus.connect()
+if not ubus_conn then log("cannot connect to ubus"); os.exit(1) end
 
-local conn = ubus.connect()
-if not conn then
-	log("cannot connect to ubus")
-	os.exit(1)
+-- ---------------------------------------------------------------- 身份
+local macaddr = (shell("cat /sys/class/net/eth0/address 2>/dev/null || cat /sys/class/net/br-lan/address 2>/dev/null"):gsub("%s+", ""))
+if sn == "unknown" and macaddr ~= "" then
+	sn = "WAC" .. macaddr:gsub(":", ""):upper():sub(-10)
 end
 
--- ubus Lua 绑定形态（libubus lua/test.lua 同款）：顶层 key = 对象名，
--- 每个方法 = { handler(req, msg), 签名表 }，回执必须显式 conn:reply()
-conn:add({
+local model, fw = "unknown", "unknown"
+do
+	local b = ubus_conn:call("system", "board", {})
+	if b then model = b.model or "unknown"; fw = (b.release or {}).version or "unknown" end
+end
+
+local function get_ipv4()
+	local d = ubus_conn:call("network.interface", "dump", {})
+	for _, it in ipairs((d or {}).interface or {}) do
+		if it.interface ~= "loopback" then
+			for _, a in ipairs(it["ipv4-address"] or {}) do
+				return a.address
+			end
+		end
+	end
+	return nil
+end
+
+local is_managed = function() return readf(DIR .. "/managed") ~= nil end
+
+-- ---------------------------------------------------------------- hash（Q1/Q2 口径）
+-- 白名单：wlan(radio/ssid/encryption/key_ver/hidden/disabled/vlan_id) + radio(band/channel/htmode/txpower/beacon_int/dtim)
+-- PSK 不进 hash（Q1）；按 uci 实际落地值算（Q2 钳制即收敛）
+local function radio_band(devsec)
+	local b = cursor:get("wireless", devsec, "band") or cursor:get("wireless", devsec, "hwmode") or ""
+	if b:match("11a") then return "5g" elseif b:match("11g") then return "2g" end
+	return b
+end
+
+local function canonical_cfg()
+	local t = {}
+	cursor:foreach("wireless", "wifi-device", function(s)
+		t[#t+1] = table.concat({
+			"radio:" .. radio_band(s[".name"]),
+			"channel="  .. tostring(cursor:get("wireless", s[".name"], "channel") or "auto"),
+			"htmode="   .. tostring(cursor:get("wireless", s[".name"], "htmode") or ""),
+			"txpower="  .. tostring(cursor:get("wireless", s[".name"], "txpower") or ""),
+			"beacon="   .. tostring(cursor:get("wireless", s[".name"], "beacon_int") or ""),
+			"dtim="     .. tostring(cursor:get("wireless", s[".name"], "dtim") or ""),
+			"disabled=" .. tostring(cursor:get("wireless", s[".name"], "disabled") or "0"),
+		})
+	end)
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.managed == "1" or s.factory == "1" then
+			t[#t+1] = table.concat({
+				"wlan:" .. tostring(s.device or "") .. ":" .. (s[".name"] or ""),
+				"ssid="       .. tostring(s.ssid or ""),
+				"encryption=" .. tostring(s.encryption or "none"),
+				"key_ver="    .. tostring(cursor:get("wac-agent", "keyver", s[".name"]) or "0"),
+				"hidden="     .. tostring(s.hidden or "0"),
+				"disabled="   .. tostring(s.disabled or "0"),
+				"vlan="       .. tostring(s.vlan_id or s.network or ""),
+			})
+		end
+	end)
+	table.sort(t)
+	return table.concat(t, "\n")
+end
+
+local function sha256(s)
+	local tf = os.tmpname()
+	writef(tf, s)
+	local h = (shell("sha256sum '" .. tf .. "'"):match("^(%x+)") or "")
+	os.remove(tf)
+	return h
+end
+
+local function applied_hash() return sha256(canonical_cfg()) end
+
+-- ---------------------------------------------------------------- 驱动抽象
+local driver = (cursor:get("wac-agent", "main", "driver")) or "auto"
+if driver == "auto" then
+	local d = ubus_conn:call("network.wireless", "status", {})
+	local dd = d and next(d) and d[next(d)] or {}
+	local dv = (dd.config or {}).driver
+	if dv == nil or dv == "mac80211" then driver = "mac80211" else driver = tostring(dv) end
+end
+log("driver=" .. driver)
+
+local function wifi_ifaces()
+	local out = {}
+	local d = ubus_conn:call("network.wireless", "status", {})
+	for _, rad in pairs(d or {}) do
+		for _, it in ipairs(rad.interfaces or {}) do
+			if it.ifname then out[it.ifname] = it.config end
+		end
+	end
+	return out
+end
+
+local function verify_wlan(w, ifname)
+	-- §7 校验口径：radio up + SSID 出现 + 加密模式匹配（radio up 不再视为成功）
+	if not ifname then return false, "no_ifname" end
+	if shell("ip link show " .. ifname):match("UP") == nil then return false, "if_down" end
+	local info
+	if driver == "mtwifi" then info = shell("iwconfig " .. ifname .. " 2>/dev/null")
+	else info = shell("iwinfo " .. ifname .. " info") end
+	-- BingOS mtwifi：iwinfo 输出异常时回退 iwconfig（驱动探测不可靠，实机校准）
+	if not info:find("ESSID") and not info:lower():find("ssid") then
+		local alt = shell("iwconfig " .. ifname .. " 2>/dev/null")
+		if alt:find("ESSID") then info = alt end
+	end
+	local ssid = w.ssid or ""
+	if not info:find(ssid, 1, true) then return false, "ssid_mismatch" end
+	local enc = w.encryption or "none"
+	if enc == "none" then
+		if info:lower():match("encryption:%s*none") == nil then return false, "enc_mismatch" end
+	elseif not info:lower():match("wpa") then
+		return false, "enc_mismatch"
+	end
+	return true, nil
+end
+
+-- ---------------------------------------------------------------- 兜底 SSID（§6.6）
+local fallback_active = false
+local function fallback_ensure()
+	if fallback_active or not FB.enabled then return end
+	local today = os.date("%Y%m%d")
+	local st = readf(DIR .. "/fallback.day") or ""
+	if st:match("^" .. today) then return end  -- 每日一窗口
+	log("broker lost >" .. (FB.after/60) .. "min, enabling fallback SSID + mini-DHCP")
+	if not cursor:get("network", "wacfallback") then
+		cursor:set("network", "wacfallback", "interface")
+		cursor:set("network", "wacfallback", "proto", "static")
+		cursor:set("network", "wacfallback", "ipaddr", FB.ip)
+		cursor:set("network", "wacfallback", "netmask", FB.mask)
+	end
+	if not cursor:get("dhcp", "wacfallback") then
+		cursor:set("dhcp", "wacfallback", "dhcp")
+		cursor:set("dhcp", "wacfallback", "interface", "wacfallback")
+		cursor:set("dhcp", "wacfallback", "start", "100")
+		cursor:set("dhcp", "wacfallback", "limit", "100")
+		cursor:set("dhcp", "wacfallback", "leasetime", "1h")
+		cursor:set("dhcp", "wacfallback", "ignore", "0")
+	end
+	local fssid = FB.ssid ~= "" and FB.ssid or FACT.ssid
+	local fpsk  = FB.psk  ~= "" and FB.psk  or FACT.psk
+	cursor:foreach("wireless", "wifi-device", function(s)
+		local name = "wac_fb_" .. radio_band(s[".name"]):gsub("%.", "")
+		cursor:delete("wireless", name)
+		cursor:set("wireless", name, "wifi-iface")
+		cursor:set("wireless", name, "device", s[".name"])
+		cursor:set("wireless", name, "mode", "ap")
+		cursor:set("wireless", name, "network", "wacfallback")
+		cursor:set("wireless", name, "ssid", fssid)
+		cursor:set("wireless", name, "encryption", "psk2")
+		cursor:set("wireless", name, "key", fpsk)
+		cursor:set("wireless", name, "fallback", "1")
+		cursor:set("wireless", name, "managed", "1")
+	end)
+	cursor:commit("network"); cursor:commit("dhcp"); cursor:commit("wireless")
+	os.execute("/etc/init.d/network reload >/dev/null 2>&1; /etc/init.d/dnsmasq restart >/dev/null 2>&1; wifi >/dev/null 2>&1")
+	writef(DIR .. "/fallback.day", today .. "\n")
+	fallback_active = true
+end
+
+local function fallback_clear()
+	if not fallback_active then return end
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.fallback == "1" then cursor:delete("wireless", s[".name"]) end
+	end)
+	cursor:delete("network", "wacfallback")
+	cursor:delete("dhcp", "wacfallback")
+	cursor:commit("network"); cursor:commit("dhcp"); cursor:commit("wireless")
+	os.execute("/etc/init.d/network reload >/dev/null 2>&1; /etc/init.d/dnsmasq restart >/dev/null 2>&1; wifi >/dev/null 2>&1")
+	fallback_active = false
+	log("broker reachable, fallback SSID disabled")
+end
+
+-- ---------------------------------------------------------------- 配置落地 + 自愈（P0-6）
+local applying = false
+local last_heal = 0
+local set_window, clear_window  -- 前向声明（apply_config 回滚自愈路径要用）
+
+local function wait_radios_up(sec)
+	-- 真等：所有未 disabled 的 radio up==true 才算 reload 完成（status 非空≠起来）
+	local deadline = os.time() + (sec or 60)
+	while os.time() < deadline do
+		local d = ubus_conn:call("network.wireless", "status", {})
+		local all_up, n = true, 0
+		for _, st in pairs(d or {}) do
+			if not st.disabled then
+				n = n + 1
+				if not st.up then all_up = false end
+			end
+		end
+		if n > 0 and all_up then return true end
+		os.execute("sleep 2")
+	end
+	return false
+end
+
+local function wifi_reload_wait(sec, full)
+	-- 决议 V：服务级重载优先；60s 内必须等到 radio 全 up，否则视作失败
+	-- mtwifi 实机适配：热加/删 wlan 会把 radio 带崩（reload 不支持 iface 增删），
+	-- 有 iface 增删时走整机 wifi 重启；纯 radio 参数走 wifi reload
+	os.execute("(sleep 1; " .. (full and "wifi" or "wifi reload") .. " >/dev/null 2>&1) &")
+	return wait_radios_up((sec or 60) + (full and 20 or 0))
+end
+
+local function apply_config(cfg)
+	if applying then return { code = "busy" } end
+	applying = true
+	local res = { code = "ok" }
+	local backup = DIR .. "/wireless.bak"
+	shell("cp /etc/config/wireless " .. backup)
+
+	-- 合并：删旧受管 wlan，radio 参数并入既有 wifi-device，新增受管 wlan
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.managed == "1" and s.factory ~= "1" and not s.fallback then cursor:delete("wireless", s[".name"]) end
+	end)
+	local dev_by_band = {}
+	cursor:foreach("wireless", "wifi-device", function(s)
+		local b = radio_band(s[".name"]); if b then dev_by_band[b] = s[".name"] end
+	end)
+	for _, r in ipairs(cfg.radio or {}) do
+		local dev = dev_by_band[r.band or ""]
+		if dev then
+			cursor:set("wireless", dev, "channel", tostring(r.channel or "auto"))
+			if r.htmode then cursor:set("wireless", dev, "htmode", r.htmode) end
+			if r.txpower then cursor:set("wireless", dev, "txpower", tostring(r.txpower)) end
+			if r.beacon_int then cursor:set("wireless", dev, "beacon_int", tostring(r.beacon_int)) end
+			if r.dtim then cursor:set("wireless", dev, "dtim", tostring(r.dtim)) end
+			if r.disabled ~= nil then cursor:set("wireless", dev, "disabled", tostring(r.disabled)) end
+		end
+	end
+	local created = {}
+	for i, w in ipairs(cfg.wlan or {}) do
+		local dev = dev_by_band[w.band or w.radio or ""]
+		if dev then
+			local name = "wac_w" .. tostring(i)
+			cursor:delete("wireless", name)
+			cursor:set("wireless", name, "wifi-iface")
+			cursor:set("wireless", name, "device", dev)
+			cursor:set("wireless", name, "mode", "ap")
+			cursor:set("wireless", name, "network", w.network or "lan")
+			cursor:set("wireless", name, "ssid", w.ssid or "")
+			cursor:set("wireless", name, "encryption", w.encryption or "none")
+			if w.encryption and w.encryption ~= "none" then cursor:set("wireless", name, "key", w.key or "") end
+			if w.hidden then cursor:set("wireless", name, "hidden", "1") end
+			if w.disabled then cursor:set("wireless", name, "disabled", "1") end
+			if w.vlan_id then cursor:set("wireless", name, "vlan_id", tostring(w.vlan_id)) end
+			cursor:set("wireless", name, "managed", "1")
+			created[name] = w
+		else
+			res.code = "partial"; res.reason = "no_device_band_" .. tostring(w.band or w.radio)
+		end
+	end
+	-- key_ver 单独存（不落 wireless 配置；不进 wireless、进 hash）
+	if not cursor:get("wac-agent", "keyver") then cursor:set("wac-agent", "keyver", "wlankeyver") end
+	for name, w in pairs(created) do cursor:set("wac-agent", "keyver", name, tostring(w.key_ver or 0)) end
+	cursor:commit("wireless"); cursor:commit("wac-agent")
+
+	-- reload + 校验 + 回滚（P0-6）
+	local full = next(created) ~= nil   -- mtwifi：有 iface 新增必须整机重启
+	if not wifi_reload_wait(60, full) then
+		shell("cp " .. backup .. " /etc/config/wireless")
+		cursor = uci.cursor()
+		if not wifi_reload_wait(60, true) then
+			-- mtwifi 连续 reload 撞车会把 radio 卡 down（实机实锤）——整机 reboot 自愈
+			set_window("reboot", 90)
+			log("radio down after rollback reload, self-reboot to recover")
+			os.execute("sleep 1; reboot")
+			os.exit(0)
+		end
+		applying = false
+		return { code = "rollback", reason = "reload_timeout" }
+	end
+	local ifs = wifi_ifaces()
+	for name, w in pairs(created) do
+		if (w.disabled or "0") ~= "1" and w.disabled ~= true then
+			-- 校验带重试窗口：mtwifi reload 慢（≥15s），30s 内轮询等 iface 起来
+			local ifname, okv, why = nil, false, "no_ifname"
+			local deadline = os.time() + 30
+			while os.time() < deadline do
+				os.execute("sleep 2")
+				ifs = wifi_ifaces()
+				for ifn, c in pairs(ifs) do if c.section == name then ifname = ifn end end
+				okv, why = verify_wlan(w, ifname)
+				if okv then break end
+			end
+			if not okv then
+				shell("cp " .. backup .. " /etc/config/wireless")
+				cursor = uci.cursor()
+				wifi_reload_wait(60, true)
+				applying = false
+				return { code = "rollback", reason = why or ("verify_" .. name) }
+			end
+		end
+	end
+	writef(DIR .. "/desired.json", cjson.encode(cfg))
+	applying = false
+	return res
+end
+
+-- ---------------------------------------------------------------- 认领 / 解除托管
+local function do_claim(ac_id)
+	writef(DIR .. "/managed", cjson.encode({ ac_id = ac_id, ts = os.time() }))
+	-- 决议 I：发证后立即关闭默认/产测 SSID（不等 hello 确认）
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.factory == "1" then cursor:delete("wireless", s[".name"]) end
+	end)
+	cursor:commit("wireless")
+	wifi_reload_wait(60, true)
+	log("claimed by AC " .. tostring(ac_id) .. ", factory SSID closed")
+end
+
+local function do_release()
+	-- §6.3/决议 L：无线整体恢复出厂——清业务 SSID，恢复出厂 SSID+固定密码，hash 清零
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.managed == "1" and not s.factory then cursor:delete("wireless", s[".name"]) end
+	end)
+	cursor:foreach("wireless", "wifi-device", function(s)
+		local name = "wac_factory_" .. radio_band(s[".name"]):gsub("%.", "")
+		cursor:delete("wireless", name)
+		cursor:set("wireless", name, "wifi-iface")
+		cursor:set("wireless", name, "device", s[".name"])
+		cursor:set("wireless", name, "mode", "ap")
+		cursor:set("wireless", name, "network", "lan")
+		cursor:set("wireless", name, "ssid", FACT.ssid)
+		cursor:set("wireless", name, "encryption", "psk2")
+		cursor:set("wireless", name, "key", FACT.psk)
+		cursor:set("wireless", name, "factory", "1")
+	end)
+	cursor:commit("wireless")
+	wifi_reload_wait(60, true)
+	os.execute("rm -f " .. DIR .. "/managed " .. DIR .. "/desired.json " .. DIR .. "/cmd.cache.json")
+	log("released: factory wireless restored")
+end
+
+-- ---------------------------------------------------------------- 预期不可达窗口（§6.4）
+set_window = function(t, sec)
+	writef(WINDOW, t .. " " .. (os.time() + sec))
+end
+clear_window = function() os.remove(WINDOW) end
+do
+	-- 启动时清过期窗口（防上次 reboot 残留挂起 wd-monitor）
+	local w = readf(WINDOW)
+	if w then
+		local d = tonumber(w:match("%s(%d+)") or "")
+		if not d or os.time() > d then clear_window() end
+	end
+end
+
+-- ---------------------------------------------------------------- MQTT
+if not ok_mqtt then
+	log("lua-mosquitto not available: " .. tostring(mosquitto)); os.exit(1)
+end
+
+local client = mosquitto.new(sn, true)
+local connected = false
+local broker = nil
+local backoff = 2
+local last_gw_try = 0
+local disconn_since = nil
+local event_last = {}
+local reboot_reason = (readf(DIR .. "/last_reboot_reason") or "normal"):match("^(%S+)")
+
+-- cmd 幂等缓存（v2.1 §4.3：本地持久化最近32条 id+result）
+local cmd_cache = {}
+local cache_path = DIR .. "/cmd.cache.json"
+do
+	local raw = readf(cache_path)
+	if raw then local okj, j = pcall(cjson.decode, raw); if okj then cmd_cache = j end end
+end
+local function cache_put(id, result)
+	cmd_cache[id] = { result = result, ts = os.time() }
+	local n, keys = 0, {}
+	for k in pairs(cmd_cache) do keys[#keys+1] = k end
+	table.sort(keys, function(a, b) return (cmd_cache[a].ts or 0) < (cmd_cache[b].ts or 0) end)
+	while #keys > 32 do cmd_cache[keys[1]] = nil; table.remove(keys, 1) end
+	writef(cache_path, cjson.encode(cmd_cache))
+end
+
+local function pub(topic, tbl, retain, qos)
+	if not connected then return false end
+	local okp, err = pcall(client.publish, client, topic, cjson.encode(tbl), qos or 1, retain and true or false)
+	return okp
+end
+
+local function event(etype, msg)
+	local now = os.time()
+	if event_last[etype] and now - event_last[etype] < 60 then return end  -- 60s 去重（passworderror 先例）
+	event_last[etype] = now
+	pub(base_t .. "/" .. sn .. "/event", { type = etype, msg = msg, ts = now })
+end
+
+local function hello_payload()
+	return {
+		sn = sn, model = model, fw = fw, mac = macaddr, ip = get_ipv4(),
+		proto_ver = PROTO_VER, applied_hash = applied_hash(),
+		last_reboot_reason = reboot_reason or "normal", managed = is_managed(),
+		name = "AP-" .. sn:sub(-6),
+	}
+end
+
+-- ---------------------------------------------------------------- clients 去抖（v2.1 §4.5）
+local prev_clients = {}
+local last_report = 0
+local last_full = 0
+
+local function collect_clients()
+	local out = {}
+	local objs = ubus_conn:objects() or {}
+	for _, o in ipairs(objs) do
+		local ifn = o:match("^hostapd%.(.+)$")
+		if ifn then
+			local r = ubus_conn:call(o, "get_clients", {})
+			if r and r.clients then
+				for m, c in pairs(r.clients) do
+					if c.assoc or c.auth then
+						out[#out+1] = { mac = m:upper(), rssi = c.rssi, ifname = ifn }
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function kick_weak(list)
+	if not KICK.enabled then return 0 end
+	local n = 0
+	local objs = ubus_conn:objects() or {}
+	for _, o in ipairs(objs) do
+		if o:match("^hostapd%.") then
+			for _, c in ipairs(list) do
+				if c.ifname == o:sub(9) and c.rssi and c.rssi < KICK.rssi then
+					ubus_conn:call(o, "del_client", { addr = c.mac:lower(), reason = 5, deauth = true, ban_time = 60000 })
+					event("kick_weak", c.mac .. " rssi=" .. tostring(c.rssi))
+					n = n + 1
+				end
+			end
+		end
+	end
+	return n
+end
+
+local function clients_report(force)
+	local now = os.time()
+	if not connected or now - last_report < 5 then return end  -- 最小上报间隔 5s
+	local cur = collect_clients()
+	local set = {}
+	for _, c in ipairs(cur) do set[c.mac] = c end
+	local changed = force
+	for m in pairs(prev_clients) do if not set[m] then changed = true end end
+	for m, c in pairs(set) do
+		local p = prev_clients[m]
+		if not p then changed = true
+		elseif c.rssi and p.rssi and math.abs(c.rssi - p.rssi) > 5 then changed = true end
+	end
+	local do_full = now - last_full >= 60
+	if changed or do_full then
+		kick_weak(cur)
+		-- 60s 分片全量兜底（每片 ≤64）
+		local shard = {}
+		for _, c in ipairs(cur) do
+			shard[#shard+1] = { mac = c.mac, rssi = c.rssi }
+			if #shard >= 64 then pub(base_t .. "/" .. sn .. "/clients", { full = do_full, clients = shard, ts = now }); shard = {} end
+		end
+		pub(base_t .. "/" .. sn .. "/clients", { full = do_full, clients = shard, ts = now, final = true })
+		last_report, last_full = now, do_full and now or last_full
+		prev_clients = set
+	end
+end
+
+-- ---------------------------------------------------------------- cmd 分发（v2.1 §4.3 + v4.0 增补）
+local function handle_cmd(topic, payload)
+	local okj, cmd = pcall(cjson.decode, payload)
+	if not okj or not cmd or not cmd.id then return end
+	local rp = base_t .. "/" .. sn .. "/result"
+	if cmd_cache[cmd.id] then pub(rp, { id = cmd.id, replay = true, result = cmd_cache[cmd.id].result }); return end
+	local result = { code = "unknown_type", type = cmd.type }
+	local p = cmd.payload or {}
+
+	if cmd.type == "get_status" then
+		result = { code = "ok", status = { sn = sn, uptime = os.time() - start_time, managed = is_managed(), applied_hash = applied_hash() } }
+	elseif cmd.type == "get_clients" then
+		result = { code = "ok", clients = collect_clients() }
+	elseif cmd.type == "claim" then
+		do_claim(p.ac_id or p.ac or "ac")
+		result = { code = "ok", factory_closed = true }
+	elseif cmd.type == "config" then
+		local r = apply_config(p)
+		result = { code = r.code, reason = r.reason, applied_hash = applied_hash(), pending_reboot = false }
+		if r.code == "ok" then event("config_applied", "hash=" .. tostring(result.applied_hash)) end
+	elseif cmd.type == "kick_client" then
+		local n = kick_weak({ { mac = p.mac or "", rssi = -200, ifname = p.ifname } })
+		result = { code = n > 0 and "ok" or "not_found" }
+	elseif cmd.type == "reboot" then
+		set_window("reboot", 90)                       -- §6.4 reboot=90s
+		shell("logread > " .. DIR .. "/wd.snapshot.cmd; sync")
+		result = { code = "ok" }
+		pub(rp, { id = cmd.id, result = result })
+		cache_put(cmd.id, result)
+		os.execute("sleep 1; reboot")
+		return
+	elseif cmd.type == "reset" then
+		set_window("reset", 180)                       -- §6.4 reset=180s
+		do_release()
+		result = { code = "ok" }
+		pub(rp, { id = cmd.id, result = result })
+		cache_put(cmd.id, result)
+		os.execute("sleep 1; reboot")
+		return
+	elseif cmd.type == "upgrade" then
+		-- 自适应窗口：固件字节/预估写速 + 120s 首启余量（§6.4 修复#8）
+		local size = tonumber(p.size) or (p.data and #p.data) or 0
+		set_window("upgrade", math.max(240, math.floor(size / (4 * 1024 * 1024)) + 120))
+		if p.data then writef("/tmp/wac-upgrade.bin", p.data); os.execute("sysupgrade -v /tmp/wac-upgrade.bin >/dev/null 2>&1 &")
+		elseif p.url then os.execute("sysupgrade -v '" .. tostring(p.url):gsub("'", "") .. "' >/dev/null 2>&1 &") end
+		result = { code = "ok", window = "started" }
+	elseif cmd.type == "release" then
+		do_release()
+		result = { code = "ok" }
+	elseif cmd.type == "set_led" or cmd.type == "prefer_ap" then
+		result = { code = "ok", note = "M2a stub" }  -- M2b/M3 填充
+	end
+	pub(rp, { id = cmd.id, result = result })
+	cache_put(cmd.id, result)
+end
+
+client.ON_MESSAGE = function(mid, topic, payload, qos, retain)
+	-- lua-mosquitto 0.4.1 绑定实参：mid, topic, payload, qos, retain（源码 ctx_on_message）
+	if topic == base_t .. "/" .. sn .. "/cmd" then
+		local okh, err = pcall(handle_cmd, topic, payload)
+		if not okh then event("handler_error", tostring(err)) end
+	end
+end
+
+client.ON_CONNECT = function(success, rc, str)
+	if success then
+		connected = true
+		mqtt_state = "online"
+		backoff = 2
+		disconn_since = nil
+		clear_window()          -- hello 恢复即出窗（§6.4 事件驱动，窗口标志同步清）
+		fallback_clear()
+		client:subscribe(base_t .. "/" .. sn .. "/cmd", 1)
+		pub(base_t .. "/" .. sn .. "/hello", hello_payload())
+		if reboot_reason and reboot_reason ~= "normal" then
+			os.execute("rm -f " .. DIR .. "/last_reboot_reason")
+			reboot_reason = "normal"
+		end
+		log("mqtt connected to " .. tostring(broker))
+	end
+end
+
+client.ON_DISCONNECT = function(success, rc, str)
+	connected = false
+	if not disconn_since then disconn_since = os.time() end
+	log("mqtt disconnected rc=" .. tostring(rc))
+end
+
+-- ---------------------------------------------------------------- 发现（§6.1：①DHCP网关 → ②UDP13581）
+local function discover_broker()
+	-- ⓪ uci 显式指定 broker（测试/特殊部署用；正式机走①②自动发现）
+	local fixed = cursor:get("wac-agent", "main", "broker_host")
+	if fixed and fixed ~= "" then return fixed, "uci_fixed" end
+	-- ① DHCP 默认网关优先：家用强假设 网关=AC
+	local gw = shell("ip route show default 2>/dev/null"):match("via%s+(%d+%.%d+%.%d+%.%d+)")
+	if gw then
+		-- 10s 内连不上即回落 ②（由主循环超时逻辑体现）
+		return gw, "dhcp_gw"
+	end
+	-- ② UDP 13581 广播（sha256(nonce:ts:secret) 签名；HMAC 化列增补登记）
+	local okn, nixio = pcall(require, "nixio")
+	if not okn then event("disc_no_udp", "nixio unavailable"); return nil end
+	local s = nixio.socket("inet", "dgram")
+	if not s then return nil end
+	pcall(function()
+		s:setopt("socket", "reuseaddr", 1)
+		s:bind("0.0.0.0", DISC.port)
+		s:setblocking(false)
+	end)
+	local deadline = os.time() + 5
+	while os.time() < deadline do
+		local data, ip = s:recvfrom(2048)
+		if data then
+			local okj, msg = pcall(cjson.decode, data)
+			if okj and msg.wac_disc and msg.nonce and msg.ts and msg.digest and math.abs(os.time() - msg.ts) < 30 then
+				local want = sha256(msg.nonce .. ":" .. msg.ts .. ":" .. DISC.secret)
+				if want == msg.digest then
+					s:close()
+					return ip, "udp_broadcast"
+				end
+			end
+		end
+		os.execute("sleep 1")
+	end
+	s:close()
+	return nil
+end
+
+-- ---------------------------------------------------------------- ubus 状态对象
+-- 633 行重复声明会遮蔽回调闭包里的 mqtt_state，删掉
+local client_ok = true
+ubus_conn:add({
 	["wac-agent"] = {
 		status = {
 			function(req)
-				conn:reply(req, {
-					daemon = "wac-agent",
-					version = VERSION,
-					sn = sn,
-					managed = false,
-					proto_ver = PROTO_VER,
-					mqtt = "skeleton",
+				ubus_conn:reply(req, {
+					daemon = "wac-agent", version = VERSION, sn = sn, model = model,
+					managed = is_managed(), proto_ver = PROTO_VER, driver = driver,
+					mqtt = mqtt_state, broker = broker or "",
+					last_reboot_reason = reboot_reason or "normal",
+					applied_hash = applied_hash(),
 					uptime = os.time() - start_time,
 				})
 			end,
@@ -64,21 +688,59 @@ conn:add({
 	},
 })
 
-local heartbeat_timer
-
+-- ---------------------------------------------------------------- 主循环（uloop 单线程）
+local hb_timer
 local function write_heartbeat()
-	local tmp = HEARTBEAT_PATH .. ".tmp"
-	local f = io.open(tmp, "w")
-	if f then
-		f:write(string.format("%d\n", os.time()))
-		f:close()
-		os.rename(tmp, HEARTBEAT_PATH)
+	local f = io.open(HB_PATH .. ".tmp", "w")
+	if f then f:write(os.time() .. "\n"); f:close(); os.rename(HB_PATH .. ".tmp", HB_PATH) end
+	hb_timer:set(HB_MS)
+end
+
+local tick_timer
+local function tick()
+	-- MQTT 服务 + 重连退避（loop 必须无条件驱动——connected 置位在 ON_CONNECT，握手本身靠 loop）
+	local okl, rcl = pcall(client.loop, client, 150)
+	if connected then
+		if not okl then mqtt_state = "error" end
+		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash() }, true)
+		clients_report(false)
+		-- 托管硬锁：managed 且 desired 存在时自愈漂移（60s 比对 + 5min 限速）
+		if is_managed() and os.time() - last_heal >= 300 then
+			local raw = readf(DIR .. "/desired.json")
+			if raw then
+				local okj, want = pcall(cjson.decode, raw)
+				if okj and want.desired_hash and want.desired_hash ~= applied_hash() then
+					last_heal = os.time()
+					event("drift_heal", "reapplying AC config")
+					apply_config(want)
+				end
+			end
+		end
+	else
+		if broker and os.time() - last_gw_try >= backoff then
+			last_gw_try = os.time()
+			mqtt_state = "connecting"
+			local okc, err = pcall(client.connect, client, broker, 1883, 60)
+			if not okc then
+				backoff = math.min(backoff * 2, 60)
+				if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
+			end
+		elseif not broker then
+			broker = discover_broker()
+			if broker then
+				mqtt_state = "connecting"
+				log("discovered broker: " .. broker)
+				pcall(client.connect, client, broker, 1883, 60)
+			else
+				if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
+			end
+		end
 	end
-	heartbeat_timer:set(HEARTBEAT_INTERVAL)
+	tick_timer:set(1000)
 end
 
 uloop.init()
-heartbeat_timer = uloop.timer(write_heartbeat, HEARTBEAT_INTERVAL)
-log("started (sn=" .. sn .. " proto_ver=" .. PROTO_VER .. ")")
-
+hb_timer   = uloop.timer(write_heartbeat, HB_MS)
+tick_timer = uloop.timer(tick, 1000)
+log("started M2a (sn=" .. sn .. " proto_ver=" .. PROTO_VER .. " driver=" .. driver .. " managed=" .. tostring(is_managed()) .. ")")
 uloop.run()

@@ -1,0 +1,106 @@
+#!/bin/sh
+# wd-monitor —— WAC 独立看门狗（v4.0 §6.5，修复 P0#2/P1#7）
+# 职责边界：procd respawn 管"进程死亡"；本组件只管"活着但不干活"（逻辑卡死）。
+# 判活输入：/tmp/wac_agent.heartbeat（agent 30s 原子写）
+# 窗口互斥：/tmp/wac.window 存在（升级/reboot/reset 预期不可达窗口）期间挂起判活——刷机永不中断。
+# 处置分级：restart agent ×3 → 整机 reboot；1h 内 reboot 达 2 次 → 只事件告警（防循环风暴）。
+# 整机 reboot 前：日志快照到 /etc/wac（overlay 持久区）+ 写 last_reboot_reason=watchdog。
+
+HEARTBEAT=/tmp/wac_agent.heartbeat
+WINDOW=/tmp/wac.window
+COUNTS=/etc/wac/wd.counts
+REASON=/etc/wac/last_reboot_reason
+SNAP=/etc/wac
+INTERVAL=15
+TIMEOUT=60
+FAIL_TH=4          # 连续 4 个采样周期（60s）无心跳 → 判死
+RESTART_MAX=3      # restart ×3 后升级为整机 reboot（v2.1 §6.5）
+REBOOT_LIMIT_H1=2  # 1h 内整机 reboot 上限（决议 M：只告警）
+
+fail=0
+restarts=0
+
+wd_log() { logger -t wd-monitor "$1"; }
+
+# 窗口标志是否有效（存在且未过期）
+window_active() {
+    [ -f "$WINDOW" ] || return 1
+    deadline=$(cat "$WINDOW" 2>/dev/null | awk '{print $2}')
+    [ -n "$deadline" ] || return 1
+    now=$(date +%s)
+    if [ "$now" -gt "$deadline" ]; then
+        rm -f "$WINDOW"
+        return 1
+    fi
+    return 0
+}
+
+# 1h 窗口内的整机 reboot 计数（时间窗衰减：仅保留 1h 内记录）
+reboot_count_1h() {
+    now=$(date +%s)
+    n=0
+    if [ -f "$COUNTS" ]; then
+        while read -r t; do
+            [ -n "$t" ] || continue
+            [ $((now - t)) -le 3600 ] && n=$((n + 1))
+        done < "$COUNTS"
+    fi
+    echo "$n"
+}
+
+record_reboot() { date +%s >> "$COUNTS"; }
+
+wd_log "started (interval=${INTERVAL}s timeout=${TIMEOUT}s)"
+
+while :; do
+    sleep "$INTERVAL"
+
+    # 预期不可达窗口：判活挂起（P0#2 互斥，升级/复位/重启期间不动作）
+    if window_active; then
+        continue
+    fi
+
+    now=$(date +%s)
+    hb=$(cat "$HEARTBEAT" 2>/dev/null)
+    if [ -z "$hb" ] || [ $((now - hb)) -le "$TIMEOUT" ]; then
+        fail=0
+        restarts=0
+        continue
+    fi
+
+    fail=$((fail + 1))
+    if [ "$fail" -lt "$FAIL_TH" ]; then
+        continue
+    fi
+
+    # 判死：先分级 restart（procd respawn 不感知逻辑卡死，须显式 restart）
+    if [ "$restarts" -lt "$RESTART_MAX" ]; then
+        wd_log "heartbeat stale ${fail}x, restarting wac-agent (attempt $restarts)"
+        /etc/init.d/wac-agent restart >/dev/null 2>&1
+        restarts=$((restarts + 1))
+        fail=0
+        continue
+    fi
+
+    # restart 无效 → 整机 reboot，先看防风暴限额（决议 M）
+    n=$(reboot_count_1h)
+    if [ "$n" -ge "$REBOOT_LIMIT_H1" ]; then
+        # 只告警不再 reboot（防循环风暴）；写事件文件供 agent 上报
+        wd_log "reboot limit reached ($n/1h), ALERT only"
+        echo "{\"type\":\"wd_alert\",\"reboots_1h\":$n,\"ts\":$now,\"stale_s\":$((now - hb))}" > /tmp/wac.wd.event 2>/dev/null
+        fail=0
+        restarts=0
+        continue
+    fi
+
+    wd_log "agent unrecoverable, REBOOTING (count $((n + 1))/${REBOOT_LIMIT_H1} in 1h)"
+    # 整机 reboot 前：日志快照 + last_reboot_reason（hello 上报，AC 免离线告警）
+    logread > "$SNAP/wd.snapshot.$(date +%Y%m%d%H%M%S)" 2>/dev/null
+    ls -t "$SNAP"/wd.snapshot.* 2>/dev/null | tail -n +6 | xargs rm -f 2>/dev/null
+    echo "watchdog $now" > "$REASON"
+    record_reboot
+    rm -f "$HEARTBEAT"
+    sync
+    reboot
+    sleep 5
+done
