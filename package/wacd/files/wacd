@@ -1,0 +1,78 @@
+#!/usr/bin/lua
+--[[
+  wacd —— BingOS WAC 控制器守护（M1b 骨架）
+  方案基线：v4.0 整合定稿 + v4.1/v4.3 增补
+  骨架职责（M1b 出口口径）：
+    1. procd 托管的服务壳，uci 开关（wacd.main.enabled）
+    2. ubus 对象 wacd 的 status 方法（版本/proto_ver/运行态）
+    3. 30s 原子写 /tmp/wacd.heartbeat（先写 .tmp 再 rename，v4.0 §6.5 同款口径）
+  非骨架职责（后续里程碑）：
+    MQTT 接入 / 认领状态机 / 预期不可达窗口 / sqlite 待推队列 / 批量任务 —— M3
+]]
+
+local ubus = require "ubus"
+local uloop = require "uloop"
+local uci = require "uci"
+
+-- 协议版本：与 /etc/config/wacd 的 proto_ver 对齐，登记表见
+-- solution/ap-manager/WAC协议增补登记-v4.3-hash白名单与proto_ver.md
+local PROTO_VER = 1
+local VERSION = "0.1"
+local HEARTBEAT_PATH = "/tmp/wacd.heartbeat"
+local HEARTBEAT_INTERVAL = 30000  -- ms（v4.0 §6.5 心跳周期口径）
+
+local function log(msg)
+	os.execute("logger -t wacd '" .. tostring(msg) .. "'")
+end
+
+local cursor = uci.cursor()
+if cursor:get("wacd", "main", "enabled") == "0" then
+	log("disabled by uci, exiting")
+	os.exit(0)
+end
+
+local start_time = os.time()
+
+local conn = ubus.connect()
+if not conn then
+	log("cannot connect to ubus")
+	os.exit(1)
+end
+
+-- ubus Lua 绑定形态（libubus lua/test.lua 同款）：顶层 key = 对象名，
+-- 每个方法 = { handler(req, msg), 签名表 }，回执必须显式 conn:reply()
+conn:add({
+	wacd = {
+		status = {
+			function(req)
+				conn:reply(req, {
+					daemon = "wacd",
+					version = VERSION,
+					proto_ver = PROTO_VER,
+					mqtt = "skeleton",
+					uptime = os.time() - start_time,
+				})
+			end,
+			{},
+		},
+	},
+})
+
+local heartbeat_timer
+
+local function write_heartbeat()
+	local tmp = HEARTBEAT_PATH .. ".tmp"
+	local f = io.open(tmp, "w")
+	if f then
+		f:write(string.format("%d\n", os.time()))
+		f:close()
+		os.rename(tmp, HEARTBEAT_PATH)
+	end
+	heartbeat_timer:set(HEARTBEAT_INTERVAL)
+end
+
+uloop.init()
+heartbeat_timer = uloop.timer(write_heartbeat, HEARTBEAT_INTERVAL)
+log("started (proto_ver=" .. PROTO_VER .. ")")
+
+uloop.run()

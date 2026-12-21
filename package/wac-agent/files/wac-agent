@@ -1,0 +1,84 @@
+#!/usr/bin/lua
+--[[
+  wac-agent —— BingOS WAC AP 侧代理（M1b 骨架）
+  方案基线：v4.0 整合定稿 + v4.1/v4.3 增补（决议 W：AP 套件仅 AP 模式）
+  骨架职责（M1b 出口口径）：
+    1. procd 托管的服务壳（respawn 管进程死亡），uci 开关（wac-agent.main.enabled）
+    2. ubus 对象 wac-agent 的 status 方法（sn/managed/proto_ver/运行态）
+    3. 30s 原子写 /tmp/wac_agent.heartbeat —— v4.0 §6.5 独立 wd-monitor 的判活输入
+  非骨架职责（后续里程碑）：
+    三级发现 / MQTT hello+claim / 配置七域落地+rollback timer / 弱信号剔除 /
+    兜底 SSID+mini-DHCP / 托管硬锁 —— M2a；mtwifi 适配与能力探测 —— M2b
+]]
+
+local ubus = require "ubus"
+local uloop = require "uloop"
+local uci = require "uci"
+
+-- 协议版本：与 /etc/config/wac-agent 的 proto_ver 对齐，登记表见
+-- solution/ap-manager/WAC协议增补登记-v4.3-hash白名单与proto_ver.md
+local PROTO_VER = 1
+local VERSION = "0.1"
+local HEARTBEAT_PATH = "/tmp/wac_agent.heartbeat"
+local HEARTBEAT_INTERVAL = 30000  -- ms（v4.0 §6.5 心跳周期口径）
+
+local function log(msg)
+	os.execute("logger -t wac-agent '" .. tostring(msg) .. "'")
+end
+
+local cursor = uci.cursor()
+if cursor:get("wac-agent", "main", "enabled") == "0" then
+	log("disabled by uci, exiting")
+	os.exit(0)
+end
+
+-- SN 来源（M2a 定：产测区/board.json），骨架阶段取 uci 占位
+local sn = cursor:get("wac-agent", "main", "sn") or "unknown"
+
+local start_time = os.time()
+
+local conn = ubus.connect()
+if not conn then
+	log("cannot connect to ubus")
+	os.exit(1)
+end
+
+-- ubus Lua 绑定形态（libubus lua/test.lua 同款）：顶层 key = 对象名，
+-- 每个方法 = { handler(req, msg), 签名表 }，回执必须显式 conn:reply()
+conn:add({
+	["wac-agent"] = {
+		status = {
+			function(req)
+				conn:reply(req, {
+					daemon = "wac-agent",
+					version = VERSION,
+					sn = sn,
+					managed = false,
+					proto_ver = PROTO_VER,
+					mqtt = "skeleton",
+					uptime = os.time() - start_time,
+				})
+			end,
+			{},
+		},
+	},
+})
+
+local heartbeat_timer
+
+local function write_heartbeat()
+	local tmp = HEARTBEAT_PATH .. ".tmp"
+	local f = io.open(tmp, "w")
+	if f then
+		f:write(string.format("%d\n", os.time()))
+		f:close()
+		os.rename(tmp, HEARTBEAT_PATH)
+	end
+	heartbeat_timer:set(HEARTBEAT_INTERVAL)
+end
+
+uloop.init()
+heartbeat_timer = uloop.timer(write_heartbeat, HEARTBEAT_INTERVAL)
+log("started (sn=" .. sn .. " proto_ver=" .. PROTO_VER .. ")")
+
+uloop.run()
