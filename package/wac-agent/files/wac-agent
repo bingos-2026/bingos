@@ -699,6 +699,15 @@ end
 local tick_timer
 local function tick()
 	-- MQTT 服务 + 重连退避（loop 必须无条件驱动——connected 置位在 ON_CONNECT，握手本身靠 loop）
+	-- wd_alert 事件消费：wd-monitor 达 reboot 限额只告警时写 /tmp/wac.wd.event，在此转发并清除
+	local ev = readf("/tmp/wac.wd.event")
+	if ev and #ev > 2 then
+		local okje, je = pcall(cjson.decode, ev)
+		if okje and je then
+			event("wd_alert", cjson.encode(je))
+			os.remove("/tmp/wac.wd.event")
+		end
+	end
 	local okl, rcl = pcall(client.loop, client, 150)
 	if connected then
 		if not okl then mqtt_state = "error" end

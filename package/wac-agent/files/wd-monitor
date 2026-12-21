@@ -62,7 +62,8 @@ while :; do
 
     now=$(date +%s)
     hb=$(cat "$HEARTBEAT" 2>/dev/null)
-    if [ -z "$hb" ] || [ $((now - hb)) -le "$TIMEOUT" ]; then
+    # 修正 M2a 实测：心跳缺失/为空=不健康（原逻辑 -z 当健康，restart 清心跳后永远升不了级）
+    if [ -n "$hb" ] && [ $((now - hb)) -le "$TIMEOUT" ]; then
         fail=0
         restarts=0
         continue
