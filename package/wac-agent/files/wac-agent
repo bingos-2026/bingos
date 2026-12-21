@@ -157,7 +157,7 @@ local function wifi_ifaces()
 	local d = ubus_conn:call("network.wireless", "status", {})
 	for _, rad in pairs(d or {}) do
 		for _, it in ipairs(rad.interfaces or {}) do
-			if it.ifname then out[it.ifname] = it.config end
+			if it.ifname then out[it.ifname] = { section = it.section, config = it.config } end
 		end
 	end
 	return out
@@ -362,6 +362,10 @@ local function apply_config(cfg)
 				return { code = "rollback", reason = why or ("verify_" .. name) }
 			end
 		end
+	end
+	-- desired_hash 缺省补齐：AC 未带时用落地后实际 hash（硬锁自愈比对基准），否则漂移检测永远跳过
+	if not cfg.desired_hash or cfg.desired_hash == "" then
+		cfg.desired_hash = applied_hash()
 	end
 	writef(DIR .. "/desired.json", cjson.encode(cfg))
 	applying = false
