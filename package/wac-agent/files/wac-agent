@@ -301,6 +301,8 @@ local function wait_radios_up(sec)
 end
 
 local function wifi_reload_wait(sec, full)
+	-- M2b 实测：mtwifi iface 增删触发驱动重装，收敛 60~90s+，等待窗口按 full 放宽
+	sec = sec or (full and 150 or 60)
 	-- 决议 V：服务级重载优先；60s 内必须等到 radio 全 up，否则视作失败
 	-- mtwifi 实机适配：热加/删 wlan 会把 radio 带崩（reload 不支持 iface 增删），
 	-- 有 iface 增删时走整机 wifi 重启；纯 radio 参数走 wifi reload
