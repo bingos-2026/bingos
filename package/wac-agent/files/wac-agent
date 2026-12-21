@@ -505,6 +505,7 @@ local function hello_payload()
 		proto_ver = PROTO_VER, applied_hash = applied_hash(),
 		last_reboot_reason = reboot_reason or "normal", managed = is_managed(),
 		name = "AP-" .. sn:sub(-6),
+		caps = { set_led = true, prefer_ap = false, kick = true },  -- v2.1 §4 能力位：AC 据此决定下发
 	}
 end
 
@@ -627,8 +628,21 @@ local function handle_cmd(topic, payload)
 	elseif cmd.type == "release" then
 		do_release()
 		result = { code = "ok" }
-	elseif cmd.type == "set_led" or cmd.type == "prefer_ap" then
-		result = { code = "ok", note = "M2a stub" }  -- M2b/M3 填充
+	elseif cmd.type == "set_led" then
+		-- M2b：sysfs 通用 LED 控制 {name="...", on=true/false}；trigger 可选清空
+		local name = tostring(p.name or "")
+		local on = p.on
+		local base = "/sys/class/leds/" .. name
+		local okf, fb = pcall(readf, base .. "/brightness")
+		if not okf or not fb or name == "" then
+			result = { code = "unsupported", note = "no such led" }
+		else
+			os.execute("echo none > '" .. base .. "/trigger' 2>/dev/null; echo '" .. (on and "255" or "0") .. "' > '" .. base .. "/brightness'")
+			result = { code = "ok", name = name, on = on and true or false }
+		end
+	elseif cmd.type == "prefer_ap" then
+		-- M3 填充：需 802.11kv/kvr 或 mtwifi 私有 steering；当前诚实拒答避免 AC 误判已执行
+		result = { code = "unsupported", note = "steering not implemented (M3)" }
 	end
 	pub(rp, { id = cmd.id, result = result })
 	cache_put(cmd.id, result)
