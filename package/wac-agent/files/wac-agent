@@ -180,10 +180,15 @@ local function applied_hash() return sha256(canonical_cfg()) end
 -- ---------------------------------------------------------------- 驱动抽象
 local driver = (cursor:get("wac-agent", "main", "driver")) or "auto"
 if driver == "auto" then
-	local d = ubus_conn:call("network.wireless", "status", {})
-	local dd = d and next(d) and d[next(d)] or {}
-	local dv = (dd.config or {}).driver
-	if dv == nil or dv == "mac80211" then driver = "mac80211" else driver = tostring(dv) end
+	-- M2b：mtwifi 系统无 /sys/class/ieee80211（raX 命名），按 netifd 脚本判驱动
+	if shell("test -f /lib/netifd/wireless/mtwifi.sh && echo y"):find("y") then
+		driver = "mtwifi"
+	else
+		local d = ubus_conn:call("network.wireless", "status", {})
+		local dd = d and next(d) and d[next(d)] or {}
+		local dv = (dd.config or {}).driver
+		if dv == nil or dv == "mac80211" then driver = "mac80211" else driver = tostring(dv) end
+	end
 end
 log("driver=" .. driver)
 
