@@ -783,7 +783,8 @@ local function tick()
 			last_gw_try = os.time()
 			mqtt_state = "connecting"
 			local okc, err = pcall(client.connect, client, broker, 1883, 60)
-			if not okc then
+			if not connected then
+				-- 断连（M2b 修：原判据 okc=pcall 成功，loop 断连后仍成功 → 兜底永不触发）
 				backoff = math.min(backoff * 2, 60)
 				if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
 			end
