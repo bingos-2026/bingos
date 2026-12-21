@@ -3,7 +3,7 @@
   wac-agent —— BingOS WAC AP 侧代理（M2a，mac80211 路线 + mtwifi 适配stub）
   方案基线：v4.0 整合定稿（决议 W：AP 套件仅 AP 模式）+ v2.1 §4/§7 协议 + v4.3 增补登记
   职责（M2a 出口口径）：
-    1. 三级发现①DHCP网关优先②UDP13581广播(签名,sha256简化)③mDNS二期
+    1. 三级发现①DHCP网关优先②UDP13581广播(HMAC-SHA256签名,RFC2104)③mDNS二期
     2. MQTT 客户端(lua-mosquitto)：hello/LWT/status retained/clients 去抖(集合差异+RSSI>5dB+IP/主机名, 5s最小间隔, 60s分片全量)/event 限速/result
     3. 配置自愈(P0-6)：备份→合并→wifi reload 60s超时→校验(radio up+SSID,加密粗配)→回滚；applied_hash 按落地值(Q2)；key 不进 hash、key_ver 进(Q1)
     4. cmd 幂等缓存32条；reboot/reset/upgrade 设预期不可达窗口(§6.4)；claim 发证即关默认SSID(§6.2/决议I)；release 无线整体恢复出厂(§6.3/决议L)
@@ -138,6 +138,41 @@ local function sha256(s)
 	local h = (shell("sha256sum '" .. tf .. "'"):match("^(%x+)") or "")
 	os.remove(tf)
 	return h
+end
+
+-- 二进制摘要变体（HMAC 外层要求 32 字节 raw digest，hex 串不行）
+local function sha256_raw(s)
+	local hex = sha256(s)
+	local out = {}
+	for i = 1, 32 do
+		out[i] = string.char(tonumber(hex:sub(2 * i - 1, 2 * i), 16))
+	end
+	return table.concat(out)
+end
+
+-- 纯算术逐位 xor（无 bitop 依赖，8bit）
+local function bxor8(a, b)
+	local r, p = 0, 1
+	for _ = 1, 8 do
+		local ab, bb = a % 2, b % 2
+		if ab ~= bb then r = r + p end
+		a = (a - ab) / 2
+		b = (b - bb) / 2
+		p = p * 2
+	end
+	return r
+end
+
+-- HMAC-SHA256（RFC 2104，双 sha256 + ip/opad 异或；key 超 64B 先哈希）
+local function hmac_sha256(key, msg)
+	if #key > 64 then key = sha256_raw(key) end
+	local ki, ko = {}, {}
+	for j = 1, 64 do
+		local kb = j <= #key and string.byte(key, j) or 0
+		ki[j] = string.char(bxor8(kb, 0x36))
+		ko[j] = string.char(bxor8(kb, 0x5c))
+	end
+	return sha256(table.concat(ko) .. sha256_raw(table.concat(ki) .. msg))
 end
 
 local function applied_hash() return sha256(canonical_cfg()) end
@@ -642,7 +677,7 @@ local function discover_broker()
 		-- 10s 内连不上即回落 ②（由主循环超时逻辑体现）
 		return gw, "dhcp_gw"
 	end
-	-- ② UDP 13581 广播（sha256(nonce:ts:secret) 签名；HMAC 化列增补登记）
+	-- ② UDP 13581 广播（HMAC-SHA256(nonce:ts:secret)，RFC 2104；R1 简化已回收）
 	local okn, nixio = pcall(require, "nixio")
 	if not okn then event("disc_no_udp", "nixio unavailable"); return nil end
 	local s = nixio.socket("inet", "dgram")
@@ -658,7 +693,7 @@ local function discover_broker()
 		if data then
 			local okj, msg = pcall(cjson.decode, data)
 			if okj and msg.wac_disc and msg.nonce and msg.ts and msg.digest and math.abs(os.time() - msg.ts) < 30 then
-				local want = sha256(msg.nonce .. ":" .. msg.ts .. ":" .. DISC.secret)
+				local want = hmac_sha256(DISC.secret, msg.nonce .. ":" .. msg.ts)
 				if want == msg.digest then
 					s:close()
 					return ip, "udp_broadcast"
