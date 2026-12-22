@@ -205,6 +205,41 @@ end
 
 local function verify_wlan(w, ifname)
 	-- §7 校验口径：radio up + SSID 出现 + 加密模式匹配（radio up 不再视为成功）
+	local ssid = w.ssid or ""
+	if driver == "mtwifi" then
+		-- 方案 A（用户定案）：mtwifi 空口无加密信息通道（iwconfig 无 Encryption 行），
+		-- 且 netifd/ubus 在 reload 期间会无响应（实测卡死）——完全以生成后 dat 为权威，
+		-- ifname 由 dat 槽位自派生（l1profile ext_ifname ra/rax，BSS slot N → ra(N-1)/rax(N-1)）
+		local datf = "/etc/wireless/mediatek/mt7981.dbdc." .. ((w.band == "5g") and "b1" or "b0") .. ".dat"
+		local dat = shell("cat " .. datf .. " 2>/dev/null")
+		-- Lua 的 ^ 是串首锚不是行首，且 dat 为 CRLF——必须逐行解析（实测 #dat=6855 却 nil 的教训）
+		local dat_line = {}
+		for ln in (dat .. "\n"):gmatch("(.-)\r?\n") do
+			local k, v = ln:match("^([^=]+)=(.*)$")
+			if k and not k:match("^#") then dat_line[k:gsub("%s+$", "")] = v end
+		end
+		local slot
+		for k, v in pairs(dat_line) do
+			if v == ssid and k:match("^SSID%d+$") then slot = tonumber(k:match("(%d+)")) end
+		end
+		if not slot then return false, "ssid_mismatch" end
+		local ifn = ((w.band == "5g") and "rax" or "ra") .. (slot - 1)
+		if shell("ip link show " .. ifn .. " 2>/dev/null"):match("UP") == nil then return false, "if_down" end
+		-- dat 为 token-set 形式：AuthMode=WPA2PSK;WPA2PSK（分号分隔 per-BSS，实测口径）
+		local auth, ti = "", 0
+		for tok in ((dat_line.AuthMode or "") .. ";"):gmatch("(.-);") do
+			ti = ti + 1
+			if ti == slot then auth = tok:lower() break end
+		end
+		local enc = w.encryption or "none"
+		local want = (enc:match("^psk2") and "wpa2") or (enc:match("^psk") and "wpa") or (enc:match("^sae") and "sae") or "open"
+		if want == "open" then
+			if auth ~= "" and auth ~= "open" and auth ~= "none" then return false, "enc_mismatch" end
+		elseif not auth:find(want, 1, true) then
+			return false, "enc_mismatch"
+		end
+		return true, nil
+	end
 	if not ifname then return false, "no_ifname" end
 	if shell("ip link show " .. ifname):match("UP") == nil then return false, "if_down" end
 	local info
@@ -215,9 +250,8 @@ local function verify_wlan(w, ifname)
 		local alt = shell("iwconfig " .. ifname .. " 2>/dev/null")
 		if alt:find("ESSID") then info = alt end
 	end
-	local ssid = w.ssid or ""
-	if not info:find(ssid, 1, true) then return false, "ssid_mismatch" end
 	local enc = w.encryption or "none"
+	if not info:find(ssid, 1, true) then return false, "ssid_mismatch" end
 	if enc == "none" then
 		if info:lower():match("encryption:%s*none") == nil then return false, "enc_mismatch" end
 	elseif not info:lower():match("wpa") then
@@ -287,19 +321,51 @@ local applying = false
 local last_heal = 0
 local set_window, clear_window  -- 前向声明（apply_config 回滚自愈路径要用）
 
+-- M2b：apply/verify 长循环阻塞 uloop（心跳定时器停摆），wd-monitor 会误杀——循环内直写心跳
+local function touch_hb()
+	local hb = io.open(HB_PATH, "w")
+	if hb then hb:write(os.time() .. "\n"); hb:close() end
+end
+
 local function wait_radios_up(sec)
 	-- 真等：所有未 disabled 的 radio up==true 才算 reload 完成（status 非空≠起来）
+	-- mtwifi：netifd up 标志与内核实际不同步（实测 0 up 但空口 beacon 正常），
+	-- 改读 iwconfig——带 ESSID+Master 的 iface 数 ≥ 非 disabled radio 数即认为收敛
 	local deadline = os.time() + (sec or 60)
+	local saw_down = false
+	local stable = 0
 	while os.time() < deadline do
-		local d = ubus_conn:call("network.wireless", "status", {})
-		local all_up, n = true, 0
-		for _, st in pairs(d or {}) do
-			if not st.disabled then
-				n = n + 1
-				if not st.up then all_up = false end
+		if driver == "mtwifi" then
+			-- 两阶段：先等 BSS 掉到谷底(reload 开始)，再等回升 ≥ 期望数(收敛完成)
+			-- 单阶段会在 reload 未启动时被旧 beacon 骗过 → no_ifname
+			local out = shell("iwconfig 2>/dev/null | grep -c 'Mode:Master'")
+			local master = tonumber((out:match("(%d+)")))
+			local want = 0
+			cursor:foreach("wireless", "wifi-device", function(s)
+				if not s.disabled or s.disabled == "0" then want = want + 1 end
+			end)
+			if not saw_down then
+				if master and master < want then saw_down = true; stable = 0 end
+			elseif master and want > 0 and master >= want then
+				return true
 			end
+			-- 逃逸：reload 无变化/已完成时永远等不到谷底——BSS 稳定 ≥want 达 10 轮(20s)即视作收敛
+			if master and want > 0 and master >= want then
+				stable = stable + 1
+				if stable >= 10 then return true end
+			end
+		else
+			local d = ubus_conn:call("network.wireless", "status", {})
+			local all_up, n = true, 0
+			for _, st in pairs(d or {}) do
+				if not st.disabled then
+					n = n + 1
+					if not st.up then all_up = false end
+				end
+			end
+			if n > 0 and all_up then return true end
 		end
-		if n > 0 and all_up then return true end
+		local hb = touch_hb()
 		os.execute("sleep 2")
 	end
 	return false
@@ -388,13 +454,21 @@ local function apply_config(cfg)
 		if (w.disabled or "0") ~= "1" and w.disabled ~= true then
 			-- 校验带重试窗口：mtwifi reload 慢（≥15s），30s 内轮询等 iface 起来
 			local ifname, okv, why = nil, false, "no_ifname"
-			local deadline = os.time() + 30
+			local deadline = os.time() + (driver == "mtwifi" and 150 or 30)  -- mtwifi 收敛 60~90s+，重试窗同步放宽
 			while os.time() < deadline do
 				os.execute("sleep 2")
-				ifs = wifi_ifaces()
-				for ifn, c in pairs(ifs) do if c.section == name then ifname = ifn end end
-				okv, why = verify_wlan(w, ifname)
-				if okv then break end
+				touch_hb()  -- verify 长循环同样阻塞 uloop，防 wd 误杀
+				if driver == "mtwifi" then
+					-- mtwifi：跳过 ubus（netifd reload 期间 call 会无响应卡死，实测）
+					-- verify_wlan 内部按 dat 槽位自派生 ifname
+					okv, why = verify_wlan(w, "dat")
+					if okv then break end
+				else
+					ifs = wifi_ifaces()
+					for ifn, c in pairs(ifs) do if c.section == name then ifname = ifn end end
+					okv, why = verify_wlan(w, ifname)
+					if okv then break end
+				end
 			end
 			if not okv then
 				shell("cp " .. backup .. " /etc/config/wireless")
@@ -603,6 +677,7 @@ local function handle_cmd(topic, payload)
 		do_claim(p.ac_id or p.ac or "ac")
 		result = { code = "ok", factory_closed = true }
 	elseif cmd.type == "config" then
+		log("cmd-in config id=" .. tostring(cmd.id) .. " ssid=" .. tostring(p.wlan and p.wlan[1] and p.wlan[1].ssid))
 		local r = apply_config(p)
 		result = { code = r.code, reason = r.reason, applied_hash = applied_hash(), pending_reboot = false }
 		if r.code == "ok" then event("config_applied", "hash=" .. tostring(result.applied_hash)) end
