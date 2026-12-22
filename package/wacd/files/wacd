@@ -25,40 +25,16 @@ local ONLINE_WINDOW = 90 -- s，status 判在线窗
 
 local function log(msg) os.execute("logger -t wacd '" .. tostring(msg) .. "'") end
 
--- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json {"<sn>": "<hash>"}
--- 由管理面（claim/config 下发后）写入；check/aps 据此判漂移。
--- 每次现读不缓存（文件极小；外部进程可能直接改文件，缓存会造成 stale 判据——实测踩坑）
-local EXPECTED_PATH = "/etc/wac/expected.json"
-local function expected(sn)
-	local f = io.open(EXPECTED_PATH, "r")
-	if not f then return nil end
-	local ok, t = pcall(cjson.decode, f:read("*a"))
-	f:close()
-	if ok and type(t) == "table" then return t[sn] end
-	return nil
-end
+-- ====== 状态（必须在所有引用它的辅助函数之前声明，M2a 坑 0 / selfheal 崩溃实锤）======
+local connected = false
+local aps = {}        -- sn -> 台账
+local pending = {}    -- id -> {res=tbl|nil, done=bool}
+local repair_queue = {} -- selfheal 异步修复队列
+-- 定时器/闭包强引用注册表：uloop 对匿名闭包疑似弱引用，首跳即被 GC
+-- （tick 有 local upvalue 强引用所以活；poll 链匿名闭包实测死在第二跳）
+local timer_refs = {}
 
-local function expected_set(sn, hash)
-	local cur = {}
-	local f = io.open(EXPECTED_PATH, "r")
-	if f then
-		local ok, t = pcall(cjson.decode, f:read("*a"))
-		f:close()
-		if ok and type(t) == "table" then cur = t end
-	end
-	cur[sn] = hash
-	local tmp = EXPECTED_PATH .. ".tmp"
-	f = io.open(tmp, "w")
-	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, EXPECTED_PATH) end
-end
-
-local function drift_of(a, sn)
-	local e = expected(sn)
-	if not e then return "no_expected" end
-	if not a.applied_hash then return "unknown" end
-	return (a.applied_hash == e) and "clean" or "drift"
-end
-
+-- uci 配置读取（须在引用 base_t/broker_host 的辅助函数之前）
 local cursor = uci.cursor()
 if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
@@ -68,11 +44,6 @@ local broker_host = cursor:get("wacd", "main", "broker_host") or "127.0.0.1"
 local base_t      = (cursor:get("wacd", "main", "base_topic")) or "wac/ap"
 
 uloop.init()
-
--- ====== 状态（先于回调声明，M2a 坑 0）======
-local connected = false
-local aps = {}        -- sn -> 台账
-local pending = {}    -- id -> {res=tbl|nil, done=bool}
 
 local function touch_hb()
 	local tmp = HB_PATH .. ".tmp"
@@ -109,7 +80,11 @@ client.ON_MESSAGE = function(mid, topic, payload)
 		if msg.type == "kick_client" or msg.type == "kick_weak" then a.kicks = a.kicks + 1 end
 	elseif topic:find("/result$") then
 		local p = msg.id and pending[msg.id]
-		if p and not p.done then p.res = msg; p.done = true end
+		if p and not p.done then
+			-- agent result 信封 {id, result:{code,applied_hash,...}} —— 存解包后的 result
+			p.res = (type(msg.result) == "table") and msg.result or msg
+			p.done = true
+		end
 	end
 end
 
@@ -134,6 +109,11 @@ local tick
 tick = function()
 	pcall(function() client:loop(50) end)
 	local now = os.time()
+	-- 存活探针：每 60s 一条，验证主循环在 selfheal 阻塞后仍活着
+	if now - (tick_last_log or 0) >= 60 then
+		tick_last_log = now
+		log("tick alive, aps=" .. tostring((function() local n=0 for _ in pairs(aps) do n=n+1 end return n end)()))
+	end
 	local f = io.open(HB_PATH, "r")
 	local last = f and tonumber((f:read("*l"))) or 0
 	if f then f:close() end
@@ -143,6 +123,109 @@ tick = function()
 end
 touch_hb()
 uloop.timer(tick, 100)
+
+-- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json {"<sn>": "<hash>"}
+-- 由管理面（claim/config 下发后）写入；check/aps 据此判漂移。
+-- 每次现读不缓存（文件极小；外部进程可能直接改文件，缓存会造成 stale 判据——实测踩坑）
+local EXPECTED_PATH = "/etc/wac/expected.json"
+local function expected(sn)
+	local f = io.open(EXPECTED_PATH, "r")
+	if not f then return nil end
+	local ok, t = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	if ok and type(t) == "table" then return t[sn] end
+	return nil
+end
+
+local function expected_set(sn, hash)
+	local cur = {}
+	local f = io.open(EXPECTED_PATH, "r")
+	if f then
+		local ok, t = pcall(cjson.decode, f:read("*a"))
+		f:close()
+		if ok and type(t) == "table" then cur = t end
+	end
+	cur[sn] = hash
+	local tmp = EXPECTED_PATH .. ".tmp"
+	f = io.open(tmp, "w")
+	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, EXPECTED_PATH) end
+end
+
+-- 期望配置事实源：/etc/wac/desired.json {"<sn>": <config payload 对象>}
+-- config 成功时由 send 登记；selfheal 据此对 drift AP 重发 config
+local DESIRED_PATH = "/etc/wac/desired.json"
+
+local function desired_load()
+	local f = io.open(DESIRED_PATH, "r")
+	if not f then return {} end
+	local ok, t = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	return (ok and type(t) == "table") and t or {}
+end
+
+local function desired_set(sn, payload)
+	local cur = desired_load()
+	cur[sn] = payload
+	local tmp = DESIRED_PATH .. ".tmp"
+	local f = io.open(tmp, "w")
+	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, DESIRED_PATH) end
+end
+
+-- 异步发送（非阻塞）：pub 后由 poll 链在 uloop timer 里查结果，绝不阻塞回调
+-- —— 同步阻塞版实测会搞死主 tick（selfheal 阻塞 150s 后主循环永久停摆，19a 实锤）
+local CMD_TIMEOUT = { config = 150, claim = 20 }
+local function send_async(sn, cmd, payload, on_done)
+	local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+	pending[id] = { done = false }
+	pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })
+	local deadline = os.time() + (CMD_TIMEOUT[cmd] or SEND_TIMEOUT)
+	local function poll()
+		local p = pending[id]
+		if p and p.done then
+			timer_refs["poll-" .. id] = nil
+			pending[id] = nil
+			if on_done then on_done(p.res) end
+		elseif not p or os.time() >= deadline then
+			timer_refs["poll-" .. id] = nil
+			pending[id] = nil
+			log("send timeout on " .. tostring(sn) .. "/" .. tostring(cmd) .. ", forcing reconnect")
+			connected = false
+			pcall(function() client:disconnect() end) -- 半开连接自救，主 tick 会重连
+			if on_done then on_done({ code = "timeout" }) end
+		else
+			timer_refs["poll-" .. id] = poll -- 闭包强引用
+			-- timer userdata 对象也必须持有（不持有可能被 GC 终结→链断，tick 撑活纯靠 100ms 高频赛跑）
+			timer_refs["t-" .. id] = uloop.timer(poll, 500)
+		end
+	end
+	timer_refs["poll-" .. id] = poll
+	timer_refs["t-" .. id] = uloop.timer(poll, 500)
+	return id
+end
+
+-- 内部同步发送：仅限短窗命令（≤6s），且只能在 ubus handler（非 timer 回调）里用
+local function send_once(sn, cmd, payload)
+	if (CMD_TIMEOUT[cmd] or SEND_TIMEOUT) > SEND_TIMEOUT then
+		return { code = "async_required", note = cmd .. " is slow; poll via check after selfheal" }
+	end
+	local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+	pending[id] = { done = false }
+	pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })
+	local deadline = os.time() + SEND_TIMEOUT
+	while os.time() < deadline and not pending[id].done do
+		pcall(function() client:loop(20) end)
+	end
+	local r = pending[id].res or { code = "timeout" }
+	pending[id] = nil
+	return r
+end
+
+local function drift_of(a, sn)
+	local e = expected(sn)
+	if not e then return "no_expected" end
+	if not a.applied_hash then return "unknown" end
+	return (a.applied_hash == e) and "clean" or "drift"
+end
 
 -- ====== ubus 对象 ======
 local conn = ubus.connect()
@@ -196,6 +279,40 @@ local methods = {
 			conn:reply(req, { aps = out, code = "ok" })
 		end, {},
 	},
+	-- 自愈（异步）：对 drift=drift 的在线 AP 排队重发 desired 配置，立即回执 accepted；
+	-- 修复动作经 uloop timer 链后台串行执行（config 慢操作会超过 ubus 30s 同步上限），
+	-- 结果写台账+期望值，事后用 check 验收。无 desired 的 drift AP 报 no_desired 不动
+	selfheal = {
+		function(req)
+			local now = os.time()
+			local out = {}
+			local desired = desired_load()
+			local queue = {}
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW and drift_of(a, sn) == "drift" then
+					if type(desired[sn]) ~= "table" then
+						out[#out+1] = { sn = sn, action = "skipped", reason = "no_desired" }
+					else
+						out[#out+1] = { sn = sn, action = "accepted", note = "repair in background; verify via check" }
+						queue[#queue+1] = sn
+					end
+				end
+			end
+			repair_queue = queue
+			local function step()
+				local sn = table.remove(repair_queue, 1)
+				if not sn then return end
+				-- 全异步：send_async 非阻塞，poll 链回执后写台账再下一台（间隔 2s）
+				send_async(sn, "config", desired_load()[sn], function(r)
+					if r.code == "ok" and r.applied_hash then expected_set(sn, r.applied_hash) end
+					log("selfheal " .. sn .. " -> " .. tostring(r.code))
+					uloop.timer(step, 2000)
+				end)
+			end
+			if #queue > 0 then uloop.timer(step, 100) end
+			conn:reply(req, { repaired = out, code = "ok" })
+		end, {},
+	},
 	-- 批量下发：对全部在线 AP 串行 send（每台 6s 窗），回 per-sn result
 	send_all = {
 		function(req, msg)
@@ -203,21 +320,13 @@ local methods = {
 			local results = {}
 			for sn, a in pairs(aps) do
 				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW then
-					local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
 					local payload = {}
 					if type(msg.payload) == "string" and msg.payload ~= "" then
 						local ok, p = pcall(cjson.decode, msg.payload)
 						if ok and type(p) == "table" then payload = p end
 					end
-					pending[id] = { done = false }
-					pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = msg.cmd, payload = payload })
-					local deadline = os.time() + SEND_TIMEOUT
-					while os.time() < deadline and not pending[id].done do
-						pcall(function() client:loop(20) end)
-						uloop.timer(function() end, 10):set(10)
-					end
-					results[#results+1] = { sn = sn, result = pending[id].res or { code = "timeout" } }
-					pending[id] = nil
+					local r = send_once(sn, msg.cmd, payload)
+					results[#results+1] = { sn = sn, result = r }
 				end
 			end
 			conn:reply(req, { results = results, code = "ok" })
@@ -239,19 +348,11 @@ local methods = {
 			if type(payload) ~= "table" then payload = {} end
 			-- agent 协议：cmd = {id, type, payload={...}} —— payload 必须嵌套，
 			-- 拍平到顶层会使 p=cmd.payload 为空（kick/config 全 not_found/unknown，A2 实锤）
-			pending[id] = { done = false }
-			pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = msg.cmd, payload = payload })
-			-- uloop 绑定无 now()（19a 实锤），等待窗用 os.time() 秒
-			local deadline = os.time() + SEND_TIMEOUT
-			while os.time() < deadline and not pending[id].done do
-				pcall(function() client:loop(20) end)
-				uloop.timer(function() end, 10):set(10) -- 让出节拍，主 tick 并行驱动
-			end
-			local r = pending[id].res or { code = "timeout", note = "no result in " .. SEND_TIMEOUT .. "s" }
-			pending[id] = nil
-			-- config 成功 → 结果里的 applied_hash 登记为该 sn 的期望值（check 巡检基准）
+			local r = send_once(sn, msg.cmd, payload)
+			-- config 成功 → 期望 hash + desired 配置双登记（selfheal 的事实源）
 			if msg.cmd == "config" and r.code == "ok" and r.applied_hash then
 				expected_set(sn, r.applied_hash)
+				desired_set(sn, payload)
 			end
 			conn:reply(req, r)
 		end, { sn = "required", payload = "required", id = "string", cmd = "string" },
