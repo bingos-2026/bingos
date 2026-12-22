@@ -1,0 +1,8 @@
+#!/bin/sh
+# 出厂预置（54c）：broker 监听 0.0.0.0 + 匿名兼容态。
+# mosquitto 2.0 新增 listener 块默认拒绝匿名（22:14 实锤 rc=5），必须显式 true；
+# 硬鉴权（password_file/acl_file/allow_anonymous false）由 wacd 运行时按量产鉴权流程逐步接管
+CONF=/etc/mosquitto/mosquitto.conf
+[ -f "$CONF" ] || exit 0
+grep -q "^listener 1883" "$CONF" || printf "listener 1883 0.0.0.0\nallow_anonymous true\n" >> "$CONF"
+exit 0
