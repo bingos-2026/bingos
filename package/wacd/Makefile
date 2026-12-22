@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wacd
 PKG_VERSION:=0.1
-PKG_RELEASE:=36
+PKG_RELEASE:=37
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -37,11 +37,10 @@ define Build/Compile
 endef
 
 define Package/wacd/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/config $(1)/etc/init.d $(1)/etc/wac $(1)/etc/uci-defaults
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/config $(1)/etc/init.d $(1)/etc/wac
 	$(INSTALL_BIN) ./files/wacd $(1)/usr/sbin/
 	$(INSTALL_DATA) ./files/wacd.config $(1)/etc/config/wacd
 	$(INSTALL_BIN) ./files/wacd.init $(1)/etc/init.d/wacd
-	$(INSTALL_BIN) ./files/etc/uci-defaults/95-wacd-mosquitto-listener $(1)/etc/uci-defaults/
 endef
 
 $(eval $(call BuildPackage,wacd))
