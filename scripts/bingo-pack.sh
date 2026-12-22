@@ -27,6 +27,7 @@ DEV=${DEV:-tenhot_wr3000k-v2}
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 case "$BRANCH" in
     *WAC*) PREFIX=BingOS_WAC ;;
+    *WAP*) PREFIX=BingOS_WAP ;;
     *) PREFIX=${BINGO_PREFIX:-BingOS_WR} ;;
 esac
 case "$DEV" in
