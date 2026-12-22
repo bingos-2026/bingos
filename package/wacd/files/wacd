@@ -27,6 +27,7 @@ local function log(msg) os.execute("logger -t wacd '" .. tostring(msg) .. "'") e
 
 -- ====== 状态（必须在所有引用它的辅助函数之前声明，M2a 坑 0 / selfheal 崩溃实锤）======
 local connected = false
+local last_sub_ts = 0 -- 54b 订阅自愈计时
 local aps = {}        -- sn -> 台账
 local pending = {}    -- id -> {res=tbl|nil, done=bool}
 local repair_queue = {} -- selfheal 异步修复队列
@@ -93,6 +94,7 @@ end
 
 client.ON_CONNECT = function(success)
 	connected = true
+	last_sub_ts = 0 -- 令 tick 立即补一次幂等订阅（54b：broker 重启后重连订阅态丢失实锤）
 	log("mqtt connected to " .. tostring(broker_host) .. " success=" .. tostring(success))
 	for _, suf in ipairs({ "hello", "status", "event", "result" }) do
 		client:subscribe(base_t .. "/+/" .. suf, 0)
@@ -333,8 +335,20 @@ end
 local tick
 local drain_queue -- 前向声明：依赖 send_async（定义在后），赋值在 send_async 之后（52a）
 tick = function()
-	pcall(function() client:loop(50) end)
+	-- 54b：loop 返回值检查（pcall 吞错实锤——broker 重启后 socket 死但 connected 恒 true）
+	local lok, lret = pcall(function() return client:loop(50) end)
+	if not lok or (type(lret) == "number" and lret ~= 0) then
+		if connected then log("mqtt loop error ret=" .. tostring(lret) .. ", force reconnect") end
+		connected = false
+	end
 	local now = os.time()
+	-- 订阅自愈：每 60s 幂等重发（重复订阅无害；治 broker 侧重启/会话态丢失）
+	if connected and now - (last_sub_ts or 0) >= 60 then
+		last_sub_ts = now
+		for _, suf in ipairs({ "hello", "status", "event", "result" }) do
+			pcall(function() client:subscribe(base_t .. "/+/" .. suf, 0) end)
+		end
+	end
 	-- 存活探针：每 60s 一条，验证主循环在 selfheal 阻塞后仍活着
 	if now - (tick_last_log or 0) >= 60 then
 		tick_last_log = now
