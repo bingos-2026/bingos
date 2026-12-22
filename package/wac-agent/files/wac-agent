@@ -41,26 +41,27 @@ end
 
 local sn       = cursor:get("wac-agent", "main", "sn") or "unknown"
 local base_t   = cursor:get("wac-agent", "main", "base_topic") or "wac/ap"
-local DISC     = {
-	port  = tonumber((cursor:get("wac-agent", "discovery", "udp_port")) or "13581"),
-	secret= cursor:get("wac-agent", "discovery", "secret") or "wac-discovery-secret",
-	gw_to = tonumber((cursor:get("wac-agent", "discovery", "gw_timeout_s")) or "10"),
+local DISC = { -- 匿名段统一用 @type[0] 取值（按名 get 对匿名段返回 nil）
+	port  = tonumber(cursor:get("wac-agent", "@discovery[0]", "udp_port")) or 13581,
+	secret= cursor:get("wac-agent", "@discovery[0]", "secret") or "wac-discovery-secret",
+	gw_to = tonumber(cursor:get("wac-agent", "@discovery[0]", "gw_timeout_s")) or 10,
 }
-local FB = {
-	enabled = cursor:get("wac-agent", "fallback", "enabled") ~= "0",
-	after   = (tonumber((cursor:get("wac-agent", "fallback", "after_min"))) or 30) * 60,
-	ssid    = cursor:get("wac-agent", "fallback", "ssid"),
-	psk     = cursor:get("wac-agent", "fallback", "psk"),
-	ip      = cursor:get("wac-agent", "fallback", "net_ip") or "192.168.99.1",
-	mask    = cursor:get("wac-agent", "fallback", "net_mask") or "255.255.255.0",
+local FB = { -- 匿名段 @fallback[0]
+	enabled = (cursor:get("wac-agent", "@fallback[0]", "enabled") or "1") ~= "0",
+	after   = (tonumber(cursor:get("wac-agent", "@fallback[0]", "after_min")) or 30) * 60,
+	ssid    = cursor:get("wac-agent", "@fallback[0]", "ssid"),
+	psk     = cursor:get("wac-agent", "@fallback[0]", "psk"),
+	ip      = cursor:get("wac-agent", "@fallback[0]", "net_ip") or "192.168.99.1",
+	mask    = cursor:get("wac-agent", "@fallback[0]", "net_mask") or "255.255.255.0",
 }
-local FACT = {
-	ssid = cursor:get("wac-agent", "factory", "ssid") or "BingOS-Factory",
-	psk  = cursor:get("wac-agent", "factory", "psk")  or "FactoryPSK",
+local FACT = { -- 匿名段 @factory[0]
+	ssid = cursor:get("wac-agent", "@factory[0]", "ssid") or "BingOS-Factory",
+	psk  = cursor:get("wac-agent", "@factory[0]", "psk")  or "FactoryPSK",
 }
+-- kick 段是匿名 section，必须用 @kick[0] 形式取值（按名 get 对匿名段返回 nil）
 local KICK = {
-	enabled = cursor:get("wac-agent", "kick", "enabled") ~= "0",
-	rssi    = tonumber((cursor:get("wac-agent", "kick", "rssi_thr")) or "-70"),
+	enabled = (cursor:get("wac-agent", "@kick[0]", "enabled") or "1") ~= "0",
+	rssi    = tonumber(cursor:get("wac-agent", "@kick[0]", "rssi_thr")) or -70,
 }
 
 local start_time = os.time()
@@ -601,17 +602,17 @@ local prev_clients = {}
 local last_report = 0
 local last_full = 0
 
-local function collect_clients()
+local function wifi_ifaces()
+	-- mtwifi 的 wifi-iface 无 ifname 选项（ra0/rax0 运行时才生成），
+	-- 接口名从 network.wireless status 的 radio->interfaces 动态取
 	local out = {}
-	local objs = ubus_conn:objects() or {}
-	for _, o in ipairs(objs) do
-		local ifn = o:match("^hostapd%.(.+)$")
-		if ifn then
-			local r = ubus_conn:call(o, "get_clients", {})
-			if r and r.clients then
-				for m, c in pairs(r.clients) do
-					if c.assoc or c.auth then
-						out[#out+1] = { mac = m:upper(), rssi = c.rssi, ifname = ifn }
+	local st = ubus_conn:call("network.wireless", "status", {})
+	if st then
+		for _, r in pairs(st) do
+			if type(r) == "table" then
+				for _, i in ipairs(r.interfaces or {}) do
+					if i.ifname and i.config and (i.config.mode == "ap" or not i.config.mode) then
+						out[#out+1] = i.ifname
 					end
 				end
 			end
@@ -620,19 +621,45 @@ local function collect_clients()
 	return out
 end
 
+-- mtwifi 适配（A2/M3 发现①）：mac80211 的 hostapd.<iface> ubus 对象不存在，
+-- 正确数据源 = iwinfo assoclist（mtwifi 只注册全局 hostapd 配置面对象）
+local function collect_clients()
+	local out = {}
+	for _, ifn in ipairs(wifi_ifaces()) do
+		-- ubus iwinfo 的键是 results（非 clients）；mtwifi 下 authorized/authenticated
+		-- 标志不可信（实机 false 但确已关联），直取全部结果
+		local r = ubus_conn:call("iwinfo", "assoclist", { device = ifn })
+		if r and r.results then
+			for _, c in pairs(r.results) do
+				out[#out+1] = { mac = string.upper(c.mac or ""), rssi = c.signal, ifname = ifn }
+			end
+		end
+	end
+	return out
+end
+
+-- mtwifi 踢人：驱动 proc DisConnectSta=<MAC>（MlmeDeAuthAction，单 MAC 直踢；
+-- iwpriv set (8BE2) 是 1536 char 通用 proc 入口，真机 dmesg 实锤 ReasonCode(8)）
+local function kick_mac(mac, ifn)
+	if not mac or mac == "" then return 0 end
+	if not ifn then
+		for _, c in ipairs(collect_clients()) do
+			if c.mac == string.upper(mac) then ifn = c.ifname break end
+		end
+	end
+	if not ifn then return 0 end
+	os.execute("iwpriv " .. ifn .. " set DisConnectSta=" .. string.upper(mac) .. " >/dev/null 2>&1")
+	event("kick_client", mac .. " on " .. ifn)
+	return 1
+end
+
 local function kick_weak(list)
 	if not KICK.enabled then return 0 end
 	local n = 0
-	local objs = ubus_conn:objects() or {}
-	for _, o in ipairs(objs) do
-		if o:match("^hostapd%.") then
-			for _, c in ipairs(list) do
-				if c.ifname == o:sub(9) and c.rssi and c.rssi < KICK.rssi then
-					ubus_conn:call(o, "del_client", { addr = c.mac:lower(), reason = 5, deauth = true, ban_time = 60000 })
-					event("kick_weak", c.mac .. " rssi=" .. tostring(c.rssi))
-					n = n + 1
-				end
-			end
+	for _, c in ipairs(list) do
+		if c.rssi and c.rssi < KICK.rssi then
+			n = n + kick_mac(c.mac, c.ifname)
+			event("kick_weak", c.mac .. " rssi=" .. tostring(c.rssi))
 		end
 	end
 	return n
@@ -688,7 +715,7 @@ local function handle_cmd(topic, payload)
 		result = { code = r.code, reason = r.reason, applied_hash = applied_hash(), pending_reboot = false }
 		if r.code == "ok" then event("config_applied", "hash=" .. tostring(result.applied_hash)) end
 	elseif cmd.type == "kick_client" then
-		local n = kick_weak({ { mac = p.mac or "", rssi = -200, ifname = p.ifname } })
+		local n = kick_mac(p.mac or "", p.ifname)
 		result = { code = n > 0 and "ok" or "not_found" }
 	elseif cmd.type == "reboot" then
 		set_window("reboot", 90)                       -- §6.4 reboot=90s
