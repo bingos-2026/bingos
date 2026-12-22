@@ -827,9 +827,16 @@ local function discover_udp()
 		local data, ip = s:recvfrom(2048)
 		if data then
 			local okj, msg = pcall(cjson.decode, data)
-			if okj and msg.wac_disc and msg.nonce and msg.ts and msg.digest and math.abs(os.time() - msg.ts) < 30 then
+			if okj and msg.wac_disc and msg.nonce and msg.ts and msg.digest then
 				local want = hmac_sha256(DISC.secret, msg.nonce .. ":" .. msg.ts)
 				if want == msg.digest then
+					-- 54c 时钟自校：HMAC 只含 nonce+ts 不依赖时钟；漂移>30s 先校时再判定
+					-- （原 30s 容差先于校验=时钟漂移的复位机永远收不到探针，发现死锁）
+					local drift = os.time() - tonumber(msg.ts)
+					if drift > 30 or drift < -30 then
+						os.execute("date -s @" .. math.floor(msg.ts) .. " >/dev/null 2>&1")
+						log("clock drift " .. drift .. "s corrected from disc probe (" .. tostring(ip) .. ")")
+					end
 					s:close()
 					return ip
 				end
