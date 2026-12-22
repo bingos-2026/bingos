@@ -273,7 +273,41 @@ end
 connect_mqtt()
 
 -- ====== 主循环节拍器：无条件驱动 mqtt loop（M2a 坑 8）+ 30s 心跳原子写 ======
+-- ====== 离线补推队列（52a）：AP 离线时命令落盘，上线后自动重放 ======
+-- 位置红线：tick 引用 cmd_queue/drain_queue，本块（除 drain_queue 赋值）必须定义在 tick 之前
+local QUEUE_PATH = "/etc/wac/queue.json"
+local QUEUE_SKIP = { config = true, claim = true, hello = true, status = true }
+local cmd_queue = {} -- { [sn] = { { type, payload, tries } } }
+local q_draining = {} -- 防重入（每 SN 同一时间只 inflight 一条）
+do
+	local qf = io.open(QUEUE_PATH, "r")
+	if qf then
+		local raw = qf:read("*a")
+		qf:close()
+		local okj, t = pcall(cjson.decode, raw)
+		if okj and type(t) == "table" then cmd_queue = t end
+	end
+end
+
+local function ap_online(sn)
+	local a = aps[sn]
+	return (a and a.status_ts and (os.time() - a.status_ts) <= ONLINE_WINDOW) and true or false
+end
+
+local function queue_save()
+	writef(QUEUE_PATH, cjson.encode(cmd_queue))
+end
+
+local function queue_push(sn, cmd, payload)
+	local q = cmd_queue[sn] or {}
+	q[#q + 1] = { type = cmd, payload = payload, tries = 0, ts = os.time() }
+	cmd_queue[sn] = q
+	queue_save()
+	log("queued offline cmd " .. cmd .. " for " .. sn .. " (n=" .. #q .. ")")
+end
+
 local tick
+local drain_queue -- 前向声明：依赖 send_async（定义在后），赋值在 send_async 之后（52a）
 tick = function()
 	pcall(function() client:loop(50) end)
 	local now = os.time()
@@ -290,6 +324,10 @@ tick = function()
 	if now - (last_disc or 0) >= 10 then
 		last_disc = now
 		pcall(disc_broadcast)
+		-- 离线补推：每 10s 每 SN 放一条（成功/失败由回调处理）
+		for sn in pairs(cmd_queue) do
+			pcall(drain_queue, sn)
+		end
 	end
 	if not connected and now % 5 == 0 then connect_mqtt() end
 	uloop.timer(tick, 100)
@@ -348,6 +386,12 @@ end
 -- —— 同步阻塞版实测会搞死主 tick（selfheal 阻塞 150s 后主循环永久停摆，19a 实锤）
 local CMD_TIMEOUT = { config = 150, claim = 60 }
 local function send_async(sn, cmd, payload, on_done)
+	-- 离线补推：AP 不在线且命令可排队 → 落盘即时返回（52a）
+	if not QUEUE_SKIP[cmd] and not ap_online(sn) then
+		queue_push(sn, cmd, payload)
+		if on_done then on_done({ code = "queued_offline", note = "ap offline; queued" }) end
+		return
+	end
 	local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
 	pending[id] = { done = false }
 	pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })
@@ -374,6 +418,30 @@ local function send_async(sn, cmd, payload, on_done)
 	timer_refs["poll-" .. id] = poll
 	timer_refs["t-" .. id] = uloop.timer(poll, 500)
 	return id
+end
+
+-- 离线补推：取队首一条重发；result ok 即丢弃；失败 tries+1 重排队，3 次封顶丢弃（52a）
+drain_queue = function(sn)
+	if q_draining[sn] or not ap_online(sn) then return end
+	local q = cmd_queue[sn]
+	if not q or #q == 0 then return end
+	q_draining[sn] = true
+	local item = table.remove(q, 1)
+	queue_save()
+	send_async(sn, item.type, item.payload, function(res)
+		q_draining[sn] = nil
+		local code = res and res.code
+		if code == "ok" or code == "accepted" or code == "queued_offline" then return end -- 成功：已出队
+		item.tries = (item.tries or 0) + 1
+		if item.tries < 3 then
+			local qq = cmd_queue[sn] or {}
+			table.insert(qq, 1, item)
+			cmd_queue[sn] = qq
+		else
+			log("queue drop " .. item.type .. " for " .. sn .. " after 3 tries")
+		end
+		queue_save()
+	end)
 end
 
 -- 内部同步发送：仅限短窗命令（≤6s），且只能在 ubus handler（非 timer 回调）里用
@@ -560,6 +628,12 @@ local methods = {
 			if type(payload) ~= "table" then payload = {} end
 			-- agent 协议：cmd = {id, type, payload={...}} —— payload 必须嵌套，
 			-- 拍平到顶层会使 p=cmd.payload 为空（kick/config 全 not_found/unknown，A2 实锤）
+			-- 离线补推（52a）：可排队命令在 AP 离线时入队，返回 queued_offline；config 由 selfheal 管
+			if not QUEUE_SKIP[msg.cmd] and not ap_online(sn) then
+				queue_push(sn, msg.cmd, payload)
+				conn:reply(req, { code = "queued_offline", note = "ap offline; queued for replay" })
+				return
+			end
 			local r = send_once(sn, msg.cmd, payload)
 			-- config 成功 → 期望 hash + desired 配置双登记（selfheal 的事实源）
 			if msg.cmd == "config" and r.code == "ok" and r.applied_hash then
