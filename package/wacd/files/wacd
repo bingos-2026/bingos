@@ -1,78 +1,651 @@
 #!/usr/bin/lua
 --[[
-  wacd —— BingOS WAC 控制器守护（M1b 骨架）
-  方案基线：v4.0 整合定稿 + v4.1/v4.3 增补
-  骨架职责（M1b 出口口径）：
-    1. procd 托管的服务壳，uci 开关（wacd.main.enabled）
-    2. ubus 对象 wacd 的 status 方法（版本/proto_ver/运行态）
-    3. 30s 原子写 /tmp/wacd.heartbeat（先写 .tmp 再 rename，v4.0 §6.5 同款口径）
-  非骨架职责（后续里程碑）：
-    MQTT 接入 / 认领状态机 / 预期不可达窗口 / sqlite 待推队列 / 批量任务 —— M3
+  wacd —— BingOS WAC 控制器守护（MVP：MQTT 台账 + ubus 命令下发通道）
+  在 M1b 骨架（procd/ubus status/30s 原子心跳）之上新增：
+    1. MQTT 客户端（lua-mosquitto）：订 wac/ap/+/hello|status|event|result 维护 AP 台账
+    2. ubus wacd.aps：AP 台账（sn/在线态/uptime/applied_hash/事件与 kick 计数）
+    3. ubus wacd.send {sn, payload, id?, cmd?}：pub wac/ap/<sn>/cmd，等 result ≤6s 回执
+  后续里程碑：认领状态机/预期不可达窗口/sqlite 待推队列/批量任务
+  沿用 agent 侧坑位：ON_* 大写回调；loop 无条件驱动；connected 以回调标志为准；
+    cursor:get 双返回值括号截断；匿名段 @type[0]；心跳原子写。
 ]]
 
-local ubus = require "ubus"
-local uloop = require "uloop"
-local uci = require "uci"
+local ubus   = require "ubus"
+local uloop  = require "uloop"
+local uci    = require "uci"
+local mosq   = require "mosquitto"
+local cjson  = require "cjson"
 
--- 协议版本：与 /etc/config/wacd 的 proto_ver 对齐，登记表见
--- solution/ap-manager/WAC协议增补登记-v4.3-hash白名单与proto_ver.md
 local PROTO_VER = 1
-local VERSION = "0.1"
-local HEARTBEAT_PATH = "/tmp/wacd.heartbeat"
-local HEARTBEAT_INTERVAL = 30000  -- ms（v4.0 §6.5 心跳周期口径）
+local VERSION   = "0.2-mvp"
+local HB_PATH   = "/tmp/wacd.heartbeat"
+local HB_MS     = 30000
+local SEND_TIMEOUT = 6   -- s，cmd→result 回执窗
+local ONLINE_WINDOW = 90 -- s，status 判在线窗
 
-local function log(msg)
-	os.execute("logger -t wacd '" .. tostring(msg) .. "'")
-end
+local function log(msg) os.execute("logger -t wacd '" .. tostring(msg) .. "'") end
 
+-- ====== 状态（必须在所有引用它的辅助函数之前声明，M2a 坑 0 / selfheal 崩溃实锤）======
+local connected = false
+local aps = {}        -- sn -> 台账
+local pending = {}    -- id -> {res=tbl|nil, done=bool}
+local repair_queue = {} -- selfheal 异步修复队列
+-- 定时器/闭包强引用注册表：uloop 对匿名闭包疑似弱引用，首跳即被 GC
+-- （tick 有 local upvalue 强引用所以活；poll 链匿名闭包实测死在第二跳）
+local timer_refs = {}
+
+-- uci 配置读取（须在引用 base_t/broker_host 的辅助函数之前）
 local cursor = uci.cursor()
 if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
 	os.exit(0)
 end
-
-local start_time = os.time()
-
-local conn = ubus.connect()
-if not conn then
-	log("cannot connect to ubus")
-	os.exit(1)
-end
-
--- ubus Lua 绑定形态（libubus lua/test.lua 同款）：顶层 key = 对象名，
--- 每个方法 = { handler(req, msg), 签名表 }，回执必须显式 conn:reply()
-conn:add({
-	wacd = {
-		status = {
-			function(req)
-				conn:reply(req, {
-					daemon = "wacd",
-					version = VERSION,
-					proto_ver = PROTO_VER,
-					mqtt = "skeleton",
-					uptime = os.time() - start_time,
-				})
-			end,
-			{},
-		},
-	},
-})
-
-local heartbeat_timer
-
-local function write_heartbeat()
-	local tmp = HEARTBEAT_PATH .. ".tmp"
-	local f = io.open(tmp, "w")
-	if f then
-		f:write(string.format("%d\n", os.time()))
-		f:close()
-		os.rename(tmp, HEARTBEAT_PATH)
-	end
-	heartbeat_timer:set(HEARTBEAT_INTERVAL)
-end
+local broker_host = (cursor:get("wacd", "main", "broker_host")) or "127.0.0.1"
+-- 量产鉴权：wacd 自身 MQTT 凭据（mosquitto passwd 同名用户）
+local MQ_USER = (cursor:get("wacd", "main", "mqtt_user"))
+local MQ_PASS = (cursor:get("wacd", "main", "mqtt_pass"))
+local base_t      = (cursor:get("wacd", "main", "base_topic")) or "wac/ap"
 
 uloop.init()
-heartbeat_timer = uloop.timer(write_heartbeat, HEARTBEAT_INTERVAL)
-log("started (proto_ver=" .. PROTO_VER .. ")")
 
+local function touch_hb()
+	local tmp = HB_PATH .. ".tmp"
+	local f = io.open(tmp, "w")
+	if f then f:write(string.format("%d\n", os.time())); f:close(); os.rename(tmp, HB_PATH) end
+end
+
+local client = mosq.new("wacd-" .. tostring(os.time()))
+client:will_set(base_t .. "/wacd/lwt", cjson.encode({ state = "offline", ts = os.time() }), 1, true)
+
+local function pub(topic, tbl, retain)
+	client:publish(topic, cjson.encode(tbl), 1, retain or false)
+end
+
+client.ON_MESSAGE = function(mid, topic, payload)
+	local sn = topic:match("^" .. base_t:gsub("%.", "%%.") .. "/([^/]+)/")
+	if not sn or sn == "wacd" or not payload or payload == "" then return end
+	local ok, msg = pcall(cjson.decode, payload)
+	if not ok or type(msg) ~= "table" then return end
+	local a = aps[sn]
+	if not a then a = { sn = sn, kicks = 0, events = 0 }; aps[sn] = a end
+	a.seen = os.time()
+	if topic:find("/hello$") then
+		a.hello = os.time()
+		a.sw = msg.sw or msg.version
+	elseif topic:find("/status$") then
+		a.status_ts = os.time()
+		a.uptime = msg.uptime
+		a.applied_hash = msg.applied_hash
+		a.state = msg.state
+	elseif topic:find("/event$") then
+		a.events = a.events + 1
+		a.last_event = msg.type
+		if msg.type == "kick_client" or msg.type == "kick_weak" then a.kicks = a.kicks + 1 end
+	elseif topic:find("/result$") then
+		local p = msg.id and pending[msg.id]
+		if p and not p.done then
+			-- agent result 信封 {id, result:{code,applied_hash,...}} —— 存解包后的 result
+			p.res = (type(msg.result) == "table") and msg.result or msg
+			p.done = true
+		end
+	end
+end
+
+client.ON_CONNECT = function(success)
+	connected = true
+	log("mqtt connected to " .. tostring(broker_host) .. " success=" .. tostring(success))
+	for _, suf in ipairs({ "hello", "status", "event", "result" }) do
+		client:subscribe(base_t .. "/+/" .. suf, 0)
+	end
+	pub(base_t .. "/wacd/status", { state = "online", proto_ver = PROTO_VER, ts = os.time() }, true)
+end
+client.ON_DISCONNECT = function() connected = false end
+
+-- ====== UDP 发现服务端（§6.1②）：周期广播签名探针到 255.255.255.255:13581 ======
+-- agent 嗅探校验 HMAC-SHA256(nonce:ts, secret) 后取探针源 IP 当 broker（单向，无回包）
+-- 位置红线：必须定义在 tick（L~110）之前——前向引用 local 会得 nil，pcall 静默吞掉（20a 实锤）
+local function shell(cmd)
+	local f = io.popen(cmd .. " 2>/dev/null")
+	if not f then return "" end
+	local out = f:read("*a") or ""
+	f:close()
+	return out
+end
+
+local function writef(path, s)
+	local f = io.open(path, "w")
+	if f then f:write(s); f:close() end
+end
+
+local function sha256(s)
+	local tf = os.tmpname()
+	writef(tf, s)
+	local h = (shell("sha256sum '" .. tf .. "'"):match("^(%x+)") or "")
+	os.remove(tf)
+	return h
+end
+
+local function sha256_raw(s)
+	local hex = sha256(s)
+	local out = {}
+	for i = 1, 32 do
+		out[i] = string.char(tonumber(hex:sub(2 * i - 1, 2 * i), 16))
+	end
+	return table.concat(out)
+end
+
+local function bxor8(a, b)
+	local r, p = 0, 1
+	for _ = 1, 8 do
+		local ab, bb = a % 2, b % 2
+		if ab ~= bb then r = r + p end
+		a = (a - ab) / 2
+		b = (b - bb) / 2
+		p = p * 2
+	end
+	return r
+end
+
+local function hmac_sha256(key, msg)
+	if #key > 64 then key = sha256_raw(key) end
+	local ki, ko = {}, {}
+	for j = 1, 64 do
+		local kb = j <= #key and string.byte(key, j) or 0
+		ki[j] = string.char(bxor8(kb, 0x36))
+		ko[j] = string.char(bxor8(kb, 0x5c))
+	end
+	return sha256(table.concat(ko) .. sha256_raw(table.concat(ki) .. msg))
+end
+
+local DISC_SECRET = (cursor:get("wacd", "@discovery[0]", "secret")) or "wac-discovery-secret"
+-- uci:get 双返回值必须括号截断（tonumber(get(...)) 会把 errmsg 塞进第二参，33a 同款坑）
+local DISC_PORT   = tonumber((cursor:get("wacd", "@discovery[0]", "udp_port"))) or 13581
+-- 广播必须绑定 LAN IP：255.255.255.255 走默认路由会出 WAN（19a 实锤 src=192.168.20.28），
+-- LAN 侧 agent 根本收不到。LAN IP 取 uci network.lan，取不到再 ip 命令兜底
+local DISC_SRC = (cursor:get("network", "lan", "ipaddr")) or
+	(shell("ip -4 addr show br-lan 2>/dev/null"):match("inet%s+(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1"
+local disc_sock
+local function disc_broadcast()
+	if not disc_sock then
+		local okn, nixio = pcall(require, "nixio")
+		if not okn then log("disc: nixio unavailable"); return end
+		disc_sock = nixio.socket("inet", "dgram")
+		pcall(function()
+			disc_sock:setopt("socket", "broadcast", 1)
+			disc_sock:setopt("socket", "reuseaddr", 1)
+			disc_sock:bind(DISC_SRC, 0) -- 绑 LAN IP 定向出口，源 IP=broker 地址
+			disc_sock:setblocking(false)
+		end)
+	end
+	local nonce = sha256(tostring(os.time()) .. tostring(math.random(1e6, 1e9)))
+	local ts = os.time()
+	local probe = cjson.encode({
+		wac_disc = true, nonce = nonce, ts = ts,
+		digest = hmac_sha256(DISC_SECRET, nonce .. ":" .. ts),
+	})
+	local okb, errb = pcall(function() disc_sock:sendto(probe, "255.255.255.255", DISC_PORT) end)
+	log("disc bcast ok=" .. tostring(okb) .. (okb and "" or (" err=" .. tostring(errb))))
+	-- 同机 agent 收不到本机广播（Linux 广播不环回）——补一份 127.0.0.1 单发，
+	-- 源 IP=127.0.0.1，同机 agent 发现 broker=127.0.0.1 语义正确（19a 实锤：1.1 自身
+	-- agent 永远收不到 LAN 广播，掉进网关兜底选了上游路由器）
+	local okl, nixio2 = pcall(require, "nixio")
+	if okl and nixio2 then
+		local lo = nixio2.socket("inet", "dgram")
+		pcall(function()
+			lo:setblocking(false)
+			lo:sendto(probe, "127.0.0.1", DISC_PORT)
+			lo:close()
+		end)
+	end
+end
+
+-- ====== 量产鉴权（21a）：per-AP MQTT 凭据签发 ======
+-- mosquitto password_file + credentials.json 台账双写；claim 时随 payload 下发给 agent
+-- 位置：依赖 shell/writef/sha256（disc 区内定义），必须在其后（20a 前向引用坑同款）
+local CRED_PATH = "/etc/wac/credentials.json"
+local PW_FILE = "/etc/mosquitto/passwd"
+local function cred_issue(sn)
+	local f = io.open(CRED_PATH, "r")
+	local creds = {}
+	if f then
+		local raw = f:read("*a")
+		f:close()
+		local okj, t = pcall(cjson.decode, raw)
+		if okj and type(t) == "table" then creds = t end
+	end
+	if creds[sn] and creds[sn].password then return creds[sn] end
+	local pass = sha256(tostring(os.time()) .. tostring(math.random(1e6, 1e9))):sub(1, 16)
+	-- OpenWrt 不打包含 mosquitto_passwd（21a 实锤 rc=127）→ 手搓 $6$ 行（格式照 mosquitto 2.0
+	-- password_mosq.c：user:$6$<b64(salt12)>$<b64(SHA512(password..salt))>，$7$=pbkdf2 不手搓）
+	-- salt 直读 /dev/urandom 12 字节（设备无 od 工具，21a 实锤）
+	local f = io.open("/dev/urandom", "rb")
+	if not f then
+		log("cred_issue: urandom unavailable")
+		return nil
+	end
+	local salt_bin = f:read(12) or ""
+	f:close()
+	if #salt_bin ~= 12 then
+		log("cred_issue: salt gen failed")
+		return nil
+	end
+	writef("/tmp/wacd.salt", salt_bin)
+	local hash_hex = shell("printf '%s' '" .. pass .. "' | cat - /tmp/wacd.salt | openssl dgst -sha512")
+	hash_hex = (hash_hex:match("= ([%x]+)")) or ""
+	-- busybox 精简无 sha512sum/od（21a 实锤），openssl dgst 在（输出 "SHA2-512(stdin)= hex"）
+	-- 注意 match 必须锚定 "= "：裸 %x+ 会命中标题里的 "512"（21a 实锤）
+	if not hash_hex or #hash_hex ~= 128 then
+		log("cred_issue: sha512 failed")
+		return nil
+	end
+	local hash_bin = {}
+	for i = 1, 64 do
+		hash_bin[i] = string.char(tonumber(hash_hex:sub(2 * i - 1, 2 * i), 16))
+	end
+	writef("/tmp/wacd.hashbin", table.concat(hash_bin))
+	local salt64 = shell("base64 /tmp/wacd.salt"):gsub("[^%w%+/=]", "")
+	local hash64 = shell("base64 /tmp/wacd.hashbin"):gsub("[^%w%+/=]", "")
+	os.remove("/tmp/wacd.salt")
+	os.remove("/tmp/wacd.hashbin")
+	local line = sn .. ":$6$" .. salt64 .. "$" .. hash64 .. "\n"
+	local pf = io.open(PW_FILE, "a")
+	if not pf then
+		log("cred_issue: cannot open " .. PW_FILE)
+		return nil
+	end
+	pf:write(line)
+	pf:close()
+	shell("/etc/init.d/mosquitto reload 2>/dev/null || /etc/init.d/mosquitto restart")
+	creds[sn] = { username = sn, password = pass }
+	writef(CRED_PATH, cjson.encode(creds))
+	log("cred issued for " .. sn .. " (user=" .. sn .. ")")
+	return creds[sn]
+end
+
+local function connect_mqtt()
+	-- lua-mosquitto：connect 对无监听端口 pcall 也成功，状态以 ON_* 回调为准（M2a 坑 8）
+	-- 量产鉴权：wacd 自身凭据取 uci（wacd main mqtt_user/mqtt_pass）；空=匿名仅实验室
+	pcall(function()
+		if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
+		client:connect(broker_host, 1883, 60)
+	end)
+end
+connect_mqtt()
+
+-- ====== 主循环节拍器：无条件驱动 mqtt loop（M2a 坑 8）+ 30s 心跳原子写 ======
+-- ====== 离线补推队列（52a）：AP 离线时命令落盘，上线后自动重放 ======
+-- 位置红线：tick 引用 cmd_queue/drain_queue，本块（除 drain_queue 赋值）必须定义在 tick 之前
+local QUEUE_PATH = "/etc/wac/queue.json"
+local QUEUE_SKIP = { config = true, claim = true, hello = true, status = true }
+local cmd_queue = {} -- { [sn] = { { type, payload, tries } } }
+local q_draining = {} -- 防重入（每 SN 同一时间只 inflight 一条）
+do
+	local qf = io.open(QUEUE_PATH, "r")
+	if qf then
+		local raw = qf:read("*a")
+		qf:close()
+		local okj, t = pcall(cjson.decode, raw)
+		if okj and type(t) == "table" then cmd_queue = t end
+	end
+end
+
+local function ap_online(sn)
+	local a = aps[sn]
+	return (a and a.status_ts and (os.time() - a.status_ts) <= ONLINE_WINDOW) and true or false
+end
+
+local function queue_save()
+	writef(QUEUE_PATH, cjson.encode(cmd_queue))
+end
+
+local function queue_push(sn, cmd, payload)
+	local q = cmd_queue[sn] or {}
+	q[#q + 1] = { type = cmd, payload = payload, tries = 0, ts = os.time() }
+	cmd_queue[sn] = q
+	queue_save()
+	log("queued offline cmd " .. cmd .. " for " .. sn .. " (n=" .. #q .. ")")
+end
+
+local tick
+local drain_queue -- 前向声明：依赖 send_async（定义在后），赋值在 send_async 之后（52a）
+tick = function()
+	pcall(function() client:loop(50) end)
+	local now = os.time()
+	-- 存活探针：每 60s 一条，验证主循环在 selfheal 阻塞后仍活着
+	if now - (tick_last_log or 0) >= 60 then
+		tick_last_log = now
+		log("tick alive, aps=" .. tostring((function() local n=0 for _ in pairs(aps) do n=n+1 end return n end)()))
+	end
+	local f = io.open(HB_PATH, "r")
+	local last = f and tonumber((f:read("*l"))) or 0
+	if f then f:close() end
+	if now - last >= 30 then touch_hb() end
+	-- 发现探针：每 10s 广播一次（agent 无预配 broker/无网关时嗅探源 IP 上线）
+	if now - (last_disc or 0) >= 10 then
+		last_disc = now
+		pcall(disc_broadcast)
+		-- 离线补推：每 10s 每 SN 放一条（成功/失败由回调处理）
+		for sn in pairs(cmd_queue) do
+			pcall(drain_queue, sn)
+		end
+	end
+	if not connected and now % 5 == 0 then connect_mqtt() end
+	uloop.timer(tick, 100)
+end
+touch_hb()
+uloop.timer(tick, 100)
+
+-- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json {"<sn>": "<hash>"}
+-- 由管理面（claim/config 下发后）写入；check/aps 据此判漂移。
+-- 每次现读不缓存（文件极小；外部进程可能直接改文件，缓存会造成 stale 判据——实测踩坑）
+local EXPECTED_PATH = "/etc/wac/expected.json"
+local function expected(sn)
+	local f = io.open(EXPECTED_PATH, "r")
+	if not f then return nil end
+	local ok, t = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	if ok and type(t) == "table" then return t[sn] end
+	return nil
+end
+
+local function expected_set(sn, hash)
+	local cur = {}
+	local f = io.open(EXPECTED_PATH, "r")
+	if f then
+		local ok, t = pcall(cjson.decode, f:read("*a"))
+		f:close()
+		if ok and type(t) == "table" then cur = t end
+	end
+	cur[sn] = hash
+	local tmp = EXPECTED_PATH .. ".tmp"
+	f = io.open(tmp, "w")
+	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, EXPECTED_PATH) end
+end
+
+-- 期望配置事实源：/etc/wac/desired.json {"<sn>": <config payload 对象>}
+-- config 成功时由 send 登记；selfheal 据此对 drift AP 重发 config
+local DESIRED_PATH = "/etc/wac/desired.json"
+
+local function desired_load()
+	local f = io.open(DESIRED_PATH, "r")
+	if not f then return {} end
+	local ok, t = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	return (ok and type(t) == "table") and t or {}
+end
+
+local function desired_set(sn, payload)
+	local cur = desired_load()
+	cur[sn] = payload
+	local tmp = DESIRED_PATH .. ".tmp"
+	local f = io.open(tmp, "w")
+	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, DESIRED_PATH) end
+end
+
+-- 异步发送（非阻塞）：pub 后由 poll 链在 uloop timer 里查结果，绝不阻塞回调
+-- —— 同步阻塞版实测会搞死主 tick（selfheal 阻塞 150s 后主循环永久停摆，19a 实锤）
+local CMD_TIMEOUT = { config = 150, claim = 60 }
+local function send_async(sn, cmd, payload, on_done)
+	-- 离线补推：AP 不在线且命令可排队 → 落盘即时返回（52a）
+	if not QUEUE_SKIP[cmd] and not ap_online(sn) then
+		queue_push(sn, cmd, payload)
+		if on_done then on_done({ code = "queued_offline", note = "ap offline; queued" }) end
+		return
+	end
+	local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+	pending[id] = { done = false }
+	pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })
+	local deadline = os.time() + (CMD_TIMEOUT[cmd] or SEND_TIMEOUT)
+	local function poll()
+		local p = pending[id]
+		if p and p.done then
+			timer_refs["poll-" .. id] = nil
+			pending[id] = nil
+			if on_done then on_done(p.res) end
+		elseif not p or os.time() >= deadline then
+			timer_refs["poll-" .. id] = nil
+			pending[id] = nil
+			log("send timeout on " .. tostring(sn) .. "/" .. tostring(cmd) .. ", forcing reconnect")
+			connected = false
+			pcall(function() client:disconnect() end) -- 半开连接自救，主 tick 会重连
+			if on_done then on_done({ code = "timeout" }) end
+		else
+			timer_refs["poll-" .. id] = poll -- 闭包强引用
+			-- timer userdata 对象也必须持有（不持有可能被 GC 终结→链断，tick 撑活纯靠 100ms 高频赛跑）
+			timer_refs["t-" .. id] = uloop.timer(poll, 500)
+		end
+	end
+	timer_refs["poll-" .. id] = poll
+	timer_refs["t-" .. id] = uloop.timer(poll, 500)
+	return id
+end
+
+-- 离线补推：取队首一条重发；result ok 即丢弃；失败 tries+1 重排队，3 次封顶丢弃（52a）
+drain_queue = function(sn)
+	if q_draining[sn] or not ap_online(sn) then return end
+	local q = cmd_queue[sn]
+	if not q or #q == 0 then return end
+	q_draining[sn] = true
+	local item = table.remove(q, 1)
+	queue_save()
+	send_async(sn, item.type, item.payload, function(res)
+		q_draining[sn] = nil
+		local code = res and res.code
+		if code == "ok" or code == "accepted" or code == "queued_offline" then return end -- 成功：已出队
+		item.tries = (item.tries or 0) + 1
+		if item.tries < 3 then
+			local qq = cmd_queue[sn] or {}
+			table.insert(qq, 1, item)
+			cmd_queue[sn] = qq
+		else
+			log("queue drop " .. item.type .. " for " .. sn .. " after 3 tries")
+		end
+		queue_save()
+	end)
+end
+
+-- 内部同步发送：仅限短窗命令（≤6s），且只能在 ubus handler（非 timer 回调）里用
+local function send_once(sn, cmd, payload)
+	if (CMD_TIMEOUT[cmd] or SEND_TIMEOUT) > SEND_TIMEOUT then
+		return { code = "async_required", note = cmd .. " is slow; poll via check after selfheal" }
+	end
+	local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+	pending[id] = { done = false }
+	pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })
+	local deadline = os.time() + SEND_TIMEOUT
+	while os.time() < deadline and not pending[id].done do
+		pcall(function() client:loop(20) end)
+	end
+	local r = pending[id].res or { code = "timeout" }
+	pending[id] = nil
+	return r
+end
+
+local function drift_of(a, sn)
+	local e = expected(sn)
+	if not e then return "no_expected" end
+	if not a.applied_hash then return "unknown" end
+	return (a.applied_hash == e) and "clean" or "drift"
+end
+
+-- ====== ubus 对象 ======
+local conn = ubus.connect()
+if not conn then log("ubus connect failed"); os.exit(1) end
+
+local methods = {
+	status = {
+		function(req)
+			local n = 0
+			for _ in pairs(aps) do n = n + 1 end
+			conn:reply(req, {
+				daemon = "wacd", version = VERSION, proto_ver = PROTO_VER,
+				mqtt = connected and "online" or "offline",
+				aps = n,
+			})
+		end, {},
+	},
+	aps = {
+		function(req)
+			local now = os.time()
+			local out = {}
+			for sn, a in pairs(aps) do
+				out[#out+1] = {
+					sn = sn,
+					online = (a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW) and 1 or 0,
+					hello_ts = a.hello, status_ts = a.status_ts, seen_ts = a.seen,
+					uptime = a.uptime, applied_hash = a.applied_hash, state = a.state,
+					last_event = a.last_event, kicks = a.kicks, events = a.events,
+					expected_hash = expected(sn),
+					drift = drift_of(a, sn),
+				}
+			end
+			conn:reply(req, { aps = out, code = "ok" })
+		end, {},
+	},
+	-- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json { sn: hash }
+	-- check：全量在线 AP 比对 applied_hash vs expected → drift 清单
+	check = {
+		function(req)
+			local now = os.time()
+			local out = {}
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW then
+					out[#out+1] = {
+						sn = sn, online = 1,
+						applied_hash = a.applied_hash, expected_hash = expected(sn),
+						drift = drift_of(a, sn),
+					}
+				end
+			end
+			conn:reply(req, { aps = out, code = "ok" })
+		end, {},
+	},
+	-- 自愈（异步）：对 drift=drift 的在线 AP 排队重发 desired 配置，立即回执 accepted；
+	-- 修复动作经 uloop timer 链后台串行执行（config 慢操作会超过 ubus 30s 同步上限），
+	-- 结果写台账+期望值，事后用 check 验收。无 desired 的 drift AP 报 no_desired 不动
+	selfheal = {
+		function(req)
+			local now = os.time()
+			local out = {}
+			local desired = desired_load()
+			local queue = {}
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW and drift_of(a, sn) == "drift" then
+					if type(desired[sn]) ~= "table" then
+						out[#out+1] = { sn = sn, action = "skipped", reason = "no_desired" }
+					else
+						out[#out+1] = { sn = sn, action = "accepted", note = "repair in background; verify via check" }
+						queue[#queue+1] = sn
+					end
+				end
+			end
+			repair_queue = queue
+			local function step()
+				local sn = table.remove(repair_queue, 1)
+				if not sn then return end
+				-- 全异步：send_async 非阻塞，poll 链回执后写台账再下一台（间隔 2s）
+				send_async(sn, "config", desired_load()[sn], function(r)
+					if r.code == "ok" and r.applied_hash then expected_set(sn, r.applied_hash) end
+					log("selfheal " .. sn .. " -> " .. tostring(r.code))
+					uloop.timer(step, 2000)
+				end)
+			end
+			if #queue > 0 then uloop.timer(step, 100) end
+			conn:reply(req, { repaired = out, code = "ok" })
+		end, {},
+	},
+	-- 认领：claim（20s 窗）→ 成功且有 payload 则续发 config（150s 窗）→ 双登记
+	-- 全异步；结果看 logread 与 check，ubus 立即回 accepted
+	adopt = {
+		function(req, msg)
+			local sn = msg.sn
+			local a = aps[sn]
+			if not a or not a.status_ts or (os.time() - a.status_ts) > ONLINE_WINDOW then
+				conn:reply(req, { code = "not_found", note = "sn not online in aps" })
+				return
+			end
+			local payload
+			if type(msg.payload) == "string" and msg.payload ~= "" then
+				local ok, p = pcall(cjson.decode, msg.payload)
+				if ok and type(p) == "table" then payload = p end
+			end
+			-- 量产鉴权：claim 前签发 per-AP 随机密码 → mosquitto_passwd 登记 → reload →
+			-- 凭据塞进 claim payload 由 agent 写 uci；AC 侧留底 /etc/wac/credentials.json（21a）
+			local cred = cred_issue(sn)
+			local claim_p = {}
+			if cred then claim_p.credentials = cred end
+			send_async(sn, "claim", claim_p, function(r)
+				if r.code ~= "ok" then
+					log("adopt " .. sn .. " claim -> " .. tostring(r.code))
+					return
+				end
+				log("adopt " .. sn .. " claimed (credentials_applied=" .. tostring(r.credentials_applied) .. ")")
+				if type(payload) == "table" then
+					send_async(sn, "config", payload, function(r2)
+						if r2.code == "ok" and r2.applied_hash then
+							expected_set(sn, r2.applied_hash)
+							desired_set(sn, payload)
+						end
+						log("adopt " .. sn .. " config -> " .. tostring(r2.code))
+					end)
+				end
+			end)
+			conn:reply(req, { code = "accepted", sn = sn, note = "claim/config in background; verify via check" })
+		end, { sn = "required", payload = "string" },
+	},
+	-- 批量下发：对全部在线 AP 串行 send（每台 6s 窗），回 per-sn result
+	send_all = {
+		function(req, msg)
+			local now = os.time()
+			local results = {}
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW then
+					local payload = {}
+					if type(msg.payload) == "string" and msg.payload ~= "" then
+						local ok, p = pcall(cjson.decode, msg.payload)
+						if ok and type(p) == "table" then payload = p end
+					end
+					local r = send_once(sn, msg.cmd, payload)
+					results[#results+1] = { sn = sn, result = r }
+				end
+			end
+			conn:reply(req, { results = results, code = "ok" })
+		end, { cmd = "required", payload = "string" },
+	},
+	send = {
+		function(req, msg)
+			local sn = msg.sn
+			if not sn or not aps[sn] then
+				conn:reply(req, { code = "not_found", note = "sn not in aps; wait for hello/status" })
+				return
+			end
+			local id = msg.id or ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+			local payload
+			if type(msg.payload) == "string" and msg.payload ~= "" then
+				local ok, p = pcall(cjson.decode, msg.payload)
+				payload = ok and p or nil
+			elseif type(msg.payload) == "table" then payload = msg.payload end
+			if type(payload) ~= "table" then payload = {} end
+			-- agent 协议：cmd = {id, type, payload={...}} —— payload 必须嵌套，
+			-- 拍平到顶层会使 p=cmd.payload 为空（kick/config 全 not_found/unknown，A2 实锤）
+			-- 离线补推（52a）：可排队命令在 AP 离线时入队，返回 queued_offline；config 由 selfheal 管
+			if not QUEUE_SKIP[msg.cmd] and not ap_online(sn) then
+				queue_push(sn, msg.cmd, payload)
+				conn:reply(req, { code = "queued_offline", note = "ap offline; queued for replay" })
+				return
+			end
+			local r = send_once(sn, msg.cmd, payload)
+			-- config 成功 → 期望 hash + desired 配置双登记（selfheal 的事实源）
+			if msg.cmd == "config" and r.code == "ok" and r.applied_hash then
+				expected_set(sn, r.applied_hash)
+				desired_set(sn, payload)
+			end
+			conn:reply(req, r)
+		end, { sn = "required", payload = "required", id = "string", cmd = "string" },
+	},
+}
+conn:add({ wacd = methods })
+
+local start_time = os.time()
+log("wacd " .. VERSION .. " started, broker=" .. tostring(broker_host) .. " base=" .. base_t)
 uloop.run()
