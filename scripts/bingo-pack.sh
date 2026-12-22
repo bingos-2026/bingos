@@ -52,7 +52,7 @@ if [ "$MODE" != "--pack-only" ]; then
     grep DISTRIB_DESCRIPTION "$REL"
 
     # 1b) banner 版本行同步为 ${PREFIX}_V$T（SSH/串口登录横幅）
-    sed -i "s#^ BingOS_WR_V.*# ${PREFIX}_V$T#" package/base-files/files/etc/banner
+    sed -i "s#^ BingOS_.*_V.*# ${PREFIX}_V$T#" package/base-files/files/etc/banner
 
     # 1c) os-release 的 OPENWRT_RELEASE 同步（ubus system board → 页面固件版本真正源头）
     sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"${PREFIX}_V$T\"#" package/base-files/files/usr/lib/os-release
@@ -79,7 +79,7 @@ if [ "$MODE" != "--pack-only" ]; then
 
     # 4) 还原模板（git 不留 diff；已编好的 rootfs/镜像不受影响）
     sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='%D %V %C'#" "$REL"
-    sed -i "s#^ BingOS_WR_V.*# ${PREFIX}_V0#" package/base-files/files/etc/banner
+    sed -i "s#^ BingOS_.*_V.*# ${PREFIX}_V0#" package/base-files/files/etc/banner
     sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"${PREFIX}_V0\"#" package/base-files/files/usr/lib/os-release
     sed -i "s#^const BUILD = 'Bingo_V.*';#const BUILD = 'Bingo_V0';#" \
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
