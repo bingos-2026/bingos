@@ -22,6 +22,13 @@ case "$1" in
     *) MODE="$1"; if [ "$MODE" = "--pack-only" ]; then DEV="$3"; else DEV="$2"; fi ;;
 esac
 DEV=${DEV:-tenhot_wr3000k-v2}
+# 版本名前缀按产品线分支判定（20261222 用户定案）：WAC 线分支 → BingOS_WAC，其余 → BingOS_WR；
+# 可用环境变量 BINGO_PREFIX 显式覆盖
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+case "$BRANCH" in
+    *WAC*) PREFIX=BingOS_WAC ;;
+    *) PREFIX=${BINGO_PREFIX:-BingOS_WR} ;;
+esac
 case "$DEV" in
     tenhot_wr3000k-v2)  TGTDIR=mediatek/filogic; IMGS="*mediatek-filogic-$DEV-squashfs-sysupgrade.bin *mediatek-filogic-$DEV-squashfs-factory.bin *mediatek-filogic-$DEV-initramfs-kernel.bin" ;;
     *) echo "未知机型: $DEV"; exit 1 ;;
@@ -35,20 +42,20 @@ else
     T=$(date +%Y%m%d%H%M)
     echo "$T" > "$STAMP_FILE"
 fi
-echo "==> BingOS_WR_V$T"
+echo "==> ${PREFIX}_V$T"
 
 REL=package/base-files/files/etc/openwrt_release
 
 if [ "$MODE" != "--pack-only" ]; then
     # 1) 写版本：DISTRIB_DESCRIPTION 定为字面版本号（无 % 占位符，VERSION_SED_SCRIPT 原样保留）
-    sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='BingOS_WR_V$T'#" "$REL"
+    sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='${PREFIX}_V$T'#" "$REL"
     grep DISTRIB_DESCRIPTION "$REL"
 
-    # 1b) banner 版本行同步为 BingOS_WR_V$T（SSH/串口登录横幅）
-    sed -i "s#^ BingOS_WR_V.*# BingOS_WR_V$T#" package/base-files/files/etc/banner
+    # 1b) banner 版本行同步为 ${PREFIX}_V$T（SSH/串口登录横幅）
+    sed -i "s#^ BingOS_WR_V.*# ${PREFIX}_V$T#" package/base-files/files/etc/banner
 
     # 1c) os-release 的 OPENWRT_RELEASE 同步（ubus system board → 页面固件版本真正源头）
-    sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"BingOS_WR_V$T\"#" package/base-files/files/usr/lib/os-release
+    sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"${PREFIX}_V$T\"#" package/base-files/files/usr/lib/os-release
 
     # 1d) 主题打包版本 Bingo_V<yyyyMMddHHMM> 注入 common.js（总览页「主题版本」行）
     sed -i "s#^const BUILD = 'Bingo_V0';#const BUILD = 'Bingo_V$T';#" \
@@ -56,7 +63,8 @@ if [ "$MODE" != "--pack-only" ]; then
     # 1e) 主题展示版本 THEME_VER 同步 PKG_RELEASE（根治 r115 硬编码历次 bump 脱链；
     #     luci.mk 自带 Build/Compile 会覆盖 Makefile 内注入，故在这里做）
     _REL=$(sed -n 's/^PKG_RELEASE:=//p' package/luci-theme-bingo/Makefile)
-    sed -i "s#const THEME_VER = 'Bingo-V[^']*';#const THEME_VER = 'Bingo-V1.0.21-r$_REL';#" \
+    _PV=$(sed -n 's/^PKG_VERSION:=//p' package/luci-theme-bingo/Makefile)
+    sed -i "s#^const THEME_VER = '[^']*';#const THEME_VER = '${PREFIX}-V${_PV}-r${_REL}';#" \
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 
     # 2) 强制重编 base-files（clean compile；勿 rm build_dir root.*）
@@ -71,8 +79,8 @@ if [ "$MODE" != "--pack-only" ]; then
 
     # 4) 还原模板（git 不留 diff；已编好的 rootfs/镜像不受影响）
     sed -i "s#^DISTRIB_DESCRIPTION=.*#DISTRIB_DESCRIPTION='%D %V %C'#" "$REL"
-    sed -i "s#^ BingOS_WR_V.*# BingOS_WR_V0#" package/base-files/files/etc/banner
-    sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"BingOS_WR_V0\"#" package/base-files/files/usr/lib/os-release
+    sed -i "s#^ BingOS_WR_V.*# ${PREFIX}_V0#" package/base-files/files/etc/banner
+    sed -i "s#^OPENWRT_RELEASE=.*#OPENWRT_RELEASE=\"${PREFIX}_V0\"#" package/base-files/files/usr/lib/os-release
     sed -i "s#^const BUILD = 'Bingo_V.*';#const BUILD = 'Bingo_V0';#" \
         package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js
 fi
@@ -89,8 +97,8 @@ if [ -d "$OUT" ] && [ "$MODE" != "--no-build" ]; then
         [ -n "$f" ] && [ -e "$f" ] || continue
         base=$(basename "$f")
         kind=$(echo "$base" | grep -q factory && echo factory || { echo "$base" | grep -q initramfs && echo initramfs || echo sysupgrade; })
-        cp -f "$f" "$DEST/BingOS_WR_V$T-$DEV-$kind.bin"
-        echo "    $DEST/BingOS_WR_V$T-$DEV-$kind.bin"
+        cp -f "$f" "$DEST/${PREFIX}_V$T-$DEV-$kind.bin"
+        echo "    $DEST/${PREFIX}_V$T-$DEV-$kind.bin"
     done
 fi
 echo "==> 完成"
