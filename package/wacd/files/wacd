@@ -1,78 +1,179 @@
 #!/usr/bin/lua
 --[[
-  wacd —— BingOS WAC 控制器守护（M1b 骨架）
-  方案基线：v4.0 整合定稿 + v4.1/v4.3 增补
-  骨架职责（M1b 出口口径）：
-    1. procd 托管的服务壳，uci 开关（wacd.main.enabled）
-    2. ubus 对象 wacd 的 status 方法（版本/proto_ver/运行态）
-    3. 30s 原子写 /tmp/wacd.heartbeat（先写 .tmp 再 rename，v4.0 §6.5 同款口径）
-  非骨架职责（后续里程碑）：
-    MQTT 接入 / 认领状态机 / 预期不可达窗口 / sqlite 待推队列 / 批量任务 —— M3
+  wacd —— BingOS WAC 控制器守护（MVP：MQTT 台账 + ubus 命令下发通道）
+  在 M1b 骨架（procd/ubus status/30s 原子心跳）之上新增：
+    1. MQTT 客户端（lua-mosquitto）：订 wac/ap/+/hello|status|event|result 维护 AP 台账
+    2. ubus wacd.aps：AP 台账（sn/在线态/uptime/applied_hash/事件与 kick 计数）
+    3. ubus wacd.send {sn, payload, id?, cmd?}：pub wac/ap/<sn>/cmd，等 result ≤6s 回执
+  后续里程碑：认领状态机/预期不可达窗口/sqlite 待推队列/批量任务
+  沿用 agent 侧坑位：ON_* 大写回调；loop 无条件驱动；connected 以回调标志为准；
+    cursor:get 双返回值括号截断；匿名段 @type[0]；心跳原子写。
 ]]
 
-local ubus = require "ubus"
-local uloop = require "uloop"
-local uci = require "uci"
+local ubus   = require "ubus"
+local uloop  = require "uloop"
+local uci    = require "uci"
+local mosq   = require "mosquitto"
+local cjson  = require "cjson"
 
--- 协议版本：与 /etc/config/wacd 的 proto_ver 对齐，登记表见
--- solution/ap-manager/WAC协议增补登记-v4.3-hash白名单与proto_ver.md
 local PROTO_VER = 1
-local VERSION = "0.1"
-local HEARTBEAT_PATH = "/tmp/wacd.heartbeat"
-local HEARTBEAT_INTERVAL = 30000  -- ms（v4.0 §6.5 心跳周期口径）
+local VERSION   = "0.2-mvp"
+local HB_PATH   = "/tmp/wacd.heartbeat"
+local HB_MS     = 30000
+local SEND_TIMEOUT = 6   -- s，cmd→result 回执窗
+local ONLINE_WINDOW = 90 -- s，status 判在线窗
 
-local function log(msg)
-	os.execute("logger -t wacd '" .. tostring(msg) .. "'")
-end
+local function log(msg) os.execute("logger -t wacd '" .. tostring(msg) .. "'") end
 
 local cursor = uci.cursor()
 if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
 	os.exit(0)
 end
-
-local start_time = os.time()
-
-local conn = ubus.connect()
-if not conn then
-	log("cannot connect to ubus")
-	os.exit(1)
-end
-
--- ubus Lua 绑定形态（libubus lua/test.lua 同款）：顶层 key = 对象名，
--- 每个方法 = { handler(req, msg), 签名表 }，回执必须显式 conn:reply()
-conn:add({
-	wacd = {
-		status = {
-			function(req)
-				conn:reply(req, {
-					daemon = "wacd",
-					version = VERSION,
-					proto_ver = PROTO_VER,
-					mqtt = "skeleton",
-					uptime = os.time() - start_time,
-				})
-			end,
-			{},
-		},
-	},
-})
-
-local heartbeat_timer
-
-local function write_heartbeat()
-	local tmp = HEARTBEAT_PATH .. ".tmp"
-	local f = io.open(tmp, "w")
-	if f then
-		f:write(string.format("%d\n", os.time()))
-		f:close()
-		os.rename(tmp, HEARTBEAT_PATH)
-	end
-	heartbeat_timer:set(HEARTBEAT_INTERVAL)
-end
+local broker_host = cursor:get("wacd", "main", "broker_host") or "127.0.0.1"
+local base_t      = (cursor:get("wacd", "main", "base_topic")) or "wac/ap"
 
 uloop.init()
-heartbeat_timer = uloop.timer(write_heartbeat, HEARTBEAT_INTERVAL)
-log("started (proto_ver=" .. PROTO_VER .. ")")
 
+-- ====== 状态（先于回调声明，M2a 坑 0）======
+local connected = false
+local aps = {}        -- sn -> 台账
+local pending = {}    -- id -> {res=tbl|nil, done=bool}
+
+local function touch_hb()
+	local tmp = HB_PATH .. ".tmp"
+	local f = io.open(tmp, "w")
+	if f then f:write(string.format("%d\n", os.time())); f:close(); os.rename(tmp, HB_PATH) end
+end
+
+local client = mosq.new("wacd-" .. tostring(os.time()))
+client:will_set(base_t .. "/wacd/lwt", cjson.encode({ state = "offline", ts = os.time() }), 1, true)
+
+local function pub(topic, tbl, retain)
+	client:publish(topic, cjson.encode(tbl), 1, retain or false)
+end
+
+client.ON_MESSAGE = function(mid, topic, payload)
+	local sn = topic:match("^" .. base_t:gsub("%.", "%%.") .. "/([^/]+)/")
+	if not sn or sn == "wacd" or not payload or payload == "" then return end
+	local ok, msg = pcall(cjson.decode, payload)
+	if not ok or type(msg) ~= "table" then return end
+	local a = aps[sn]
+	if not a then a = { sn = sn, kicks = 0, events = 0 }; aps[sn] = a end
+	a.seen = os.time()
+	if topic:find("/hello$") then
+		a.hello = os.time()
+		a.sw = msg.sw or msg.version
+	elseif topic:find("/status$") then
+		a.status_ts = os.time()
+		a.uptime = msg.uptime
+		a.applied_hash = msg.applied_hash
+		a.state = msg.state
+	elseif topic:find("/event$") then
+		a.events = a.events + 1
+		a.last_event = msg.type
+		if msg.type == "kick_client" or msg.type == "kick_weak" then a.kicks = a.kicks + 1 end
+	elseif topic:find("/result$") then
+		local p = msg.id and pending[msg.id]
+		if p and not p.done then p.res = msg; p.done = true end
+	end
+end
+
+client.ON_CONNECT = function(success)
+	connected = true
+	log("mqtt connected to " .. tostring(broker_host) .. " success=" .. tostring(success))
+	for _, suf in ipairs({ "hello", "status", "event", "result" }) do
+		client:subscribe(base_t .. "/+/" .. suf, 0)
+	end
+	pub(base_t .. "/wacd/status", { state = "online", proto_ver = PROTO_VER, ts = os.time() }, true)
+end
+client.ON_DISCONNECT = function() connected = false end
+
+local function connect_mqtt()
+	-- lua-mosquitto：connect 对无监听端口 pcall 也成功，状态以 ON_* 回调为准（M2a 坑 8）
+	pcall(function() client:connect(broker_host, 1883) end)
+end
+connect_mqtt()
+
+-- ====== 主循环节拍器：无条件驱动 mqtt loop（M2a 坑 8）+ 30s 心跳原子写 ======
+local tick
+tick = function()
+	pcall(function() client:loop(50) end)
+	local now = os.time()
+	local f = io.open(HB_PATH, "r")
+	local last = f and tonumber((f:read("*l"))) or 0
+	if f then f:close() end
+	if now - last >= 30 then touch_hb() end
+	if not connected and now % 5 == 0 then connect_mqtt() end
+	uloop.timer(tick, 100)
+end
+touch_hb()
+uloop.timer(tick, 100)
+
+-- ====== ubus 对象 ======
+local conn = ubus.connect()
+if not conn then log("ubus connect failed"); os.exit(1) end
+
+local methods = {
+	status = {
+		function(req)
+			local n = 0
+			for _ in pairs(aps) do n = n + 1 end
+			conn:reply(req, {
+				daemon = "wacd", version = VERSION, proto_ver = PROTO_VER,
+				mqtt = connected and "online" or "offline",
+				aps = n,
+			})
+		end, {},
+	},
+	aps = {
+		function(req)
+			local now = os.time()
+			local out = {}
+			for sn, a in pairs(aps) do
+				out[#out+1] = {
+					sn = sn,
+					online = (a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW) and 1 or 0,
+					hello_ts = a.hello, status_ts = a.status_ts, seen_ts = a.seen,
+					uptime = a.uptime, applied_hash = a.applied_hash, state = a.state,
+					last_event = a.last_event, kicks = a.kicks, events = a.events,
+				}
+			end
+			conn:reply(req, { aps = out, code = "ok" })
+		end, {},
+	},
+	send = {
+		function(req, msg)
+			local sn = msg.sn
+			if not sn or not aps[sn] then
+				conn:reply(req, { code = "not_found", note = "sn not in aps; wait for hello/status" })
+				return
+			end
+			local id = msg.id or ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+			local payload
+			if type(msg.payload) == "string" and msg.payload ~= "" then
+				local ok, p = pcall(cjson.decode, msg.payload)
+				payload = ok and p or nil
+			elseif type(msg.payload) == "table" then payload = msg.payload end
+			if type(payload) ~= "table" then payload = {} end
+			-- agent 协议：cmd = {id, type, payload={...}} —— payload 必须嵌套，
+			-- 拍平到顶层会使 p=cmd.payload 为空（kick/config 全 not_found/unknown，A2 实锤）
+			pending[id] = { done = false }
+			pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = msg.cmd, payload = payload })
+			-- uloop 绑定无 now()（19a 实锤），等待窗用 os.time() 秒
+			local deadline = os.time() + SEND_TIMEOUT
+			while os.time() < deadline and not pending[id].done do
+				pcall(function() client:loop(20) end)
+				uloop.timer(function() end, 10):set(10) -- 让出节拍，主 tick 并行驱动
+			end
+			local r = pending[id].res or { code = "timeout", note = "no result in " .. SEND_TIMEOUT .. "s" }
+			pending[id] = nil
+			conn:reply(req, r)
+		end, { sn = "required", payload = "required", id = "string", cmd = "string" },
+	},
+}
+conn:add({ wacd = methods })
+
+local start_time = os.time()
+log("wacd " .. VERSION .. " started, broker=" .. tostring(broker_host) .. " base=" .. base_t)
 uloop.run()
