@@ -173,7 +173,7 @@ end
 
 -- 异步发送（非阻塞）：pub 后由 poll 链在 uloop timer 里查结果，绝不阻塞回调
 -- —— 同步阻塞版实测会搞死主 tick（selfheal 阻塞 150s 后主循环永久停摆，19a 实锤）
-local CMD_TIMEOUT = { config = 150, claim = 20 }
+local CMD_TIMEOUT = { config = 150, claim = 60 }
 local function send_async(sn, cmd, payload, on_done)
 	local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
 	pending[id] = { done = false }
@@ -312,6 +312,40 @@ local methods = {
 			if #queue > 0 then uloop.timer(step, 100) end
 			conn:reply(req, { repaired = out, code = "ok" })
 		end, {},
+	},
+	-- 认领：claim（20s 窗）→ 成功且有 payload 则续发 config（150s 窗）→ 双登记
+	-- 全异步；结果看 logread 与 check，ubus 立即回 accepted
+	adopt = {
+		function(req, msg)
+			local sn = msg.sn
+			local a = aps[sn]
+			if not a or not a.status_ts or (os.time() - a.status_ts) > ONLINE_WINDOW then
+				conn:reply(req, { code = "not_found", note = "sn not online in aps" })
+				return
+			end
+			local payload
+			if type(msg.payload) == "string" and msg.payload ~= "" then
+				local ok, p = pcall(cjson.decode, msg.payload)
+				if ok and type(p) == "table" then payload = p end
+			end
+			send_async(sn, "claim", {}, function(r)
+				if r.code ~= "ok" then
+					log("adopt " .. sn .. " claim -> " .. tostring(r.code))
+					return
+				end
+				log("adopt " .. sn .. " claimed")
+				if type(payload) == "table" then
+					send_async(sn, "config", payload, function(r2)
+						if r2.code == "ok" and r2.applied_hash then
+							expected_set(sn, r2.applied_hash)
+							desired_set(sn, payload)
+						end
+						log("adopt " .. sn .. " config -> " .. tostring(r2.code))
+					end)
+				end
+			end)
+			conn:reply(req, { code = "accepted", sn = sn, note = "claim/config in background; verify via check" })
+		end, { sn = "required", payload = "string" },
 	},
 	-- 批量下发：对全部在线 AP 串行 send（每台 6s 窗），回 per-sn result
 	send_all = {
