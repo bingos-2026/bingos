@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wacd
 PKG_VERSION:=0.1
-PKG_RELEASE:=39
+PKG_RELEASE:=40
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -43,6 +43,8 @@ define Package/wacd/install
 	$(INSTALL_BIN) ./files/wacd.init $(1)/etc/init.d/wacd
 	$(INSTALL_BIN) ./files/etc/uci-defaults/95-wacd-mosquitto-listener $(1)/etc/uci-defaults/
 	$(INSTALL_BIN) ./files/etc/uci-defaults/94-wac-ntp-hijack $(1)/etc/uci-defaults/
+	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
+	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/94-wac-ntp-hijack $(1)/etc/hotplug.d/iface/
 endef
 
 $(eval $(call BuildPackage,wacd))

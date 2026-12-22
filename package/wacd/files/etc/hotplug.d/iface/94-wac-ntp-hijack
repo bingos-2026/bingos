@@ -1,0 +1,12 @@
+#!/bin/sh
+# 54d 增强：lan.bingos 劫持动态跟随 LAN IP（lan ifup 时校对，地址变了自动改写 dnsmasq）
+[ "$INTERFACE" = "lan" ] && [ "$ACTION" = "ifup" ] || exit 0
+LANIP=$(uci -q get network.lan.ipaddr)
+[ -n "$LANIP" ] || exit 0
+WANT="/lan.bingos/$LANIP"
+CUR=$(uci -q get dhcp.@dnsmasq[0].address 2>/dev/null | grep "lan.bingos" | head -1)
+[ "$CUR" = "$WANT" ] && exit 0
+uci -q delete dhcp.@dnsmasq[0].address
+uci -q add_list dhcp.@dnsmasq[0].address="$WANT"
+uci -q commit dhcp
+/etc/init.d/dnsmasq restart
