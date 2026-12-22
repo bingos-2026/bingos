@@ -41,6 +41,9 @@ end
 
 local sn       = cursor:get("wac-agent", "main", "sn") or "unknown"
 local base_t   = cursor:get("wac-agent", "main", "base_topic") or "wac/ap"
+-- MQTT 凭据（量产鉴权 §：claim 时 AC 签发 per-AP 密码写入此；空=匿名仅实验室）
+local MQ_USER  = cursor:get("wac-agent", "main", "mqtt_user")
+local MQ_PASS  = cursor:get("wac-agent", "main", "mqtt_pass")
 local DISC = { -- 匿名段统一用 @type[0] 取值（按名 get 对匿名段返回 nil）
 	-- uci:get 双返回值必须括号截断：@discovery 段不存在时 get 返回 (nil, errmsg)，
 	-- tonumber(get(...)) 会把 errmsg 塞进第二参报错/吞参数——bind(nil) 被 pcall 吞掉后
@@ -712,7 +715,15 @@ local function handle_cmd(topic, payload)
 		result = { code = "ok", clients = collect_clients() }
 	elseif cmd.type == "claim" then
 		do_claim(p.ac_id or p.ac or "ac")
-		result = { code = "ok", factory_closed = true }
+		-- 量产鉴权：AC 随 claim 下发 per-AP 凭据，写 uci 供重连使用（21a）
+		if type(p.credentials) == "table" and p.credentials.username and p.credentials.password then
+			cursor:set("wac-agent", "main", "mqtt_user", p.credentials.username)
+			cursor:set("wac-agent", "main", "mqtt_pass", p.credentials.password)
+			cursor:commit("wac-agent")
+			MQ_USER, MQ_PASS = p.credentials.username, p.credentials.password
+			log("claim credentials applied for " .. tostring(p.credentials.username))
+		end
+		result = { code = "ok", factory_closed = true, credentials_applied = MQ_USER ~= nil }
 	elseif cmd.type == "config" then
 		log("cmd-in config id=" .. tostring(cmd.id) .. " ssid=" .. tostring(p.wlan and p.wlan[1] and p.wlan[1].ssid))
 		local r = apply_config(p)
@@ -925,7 +936,10 @@ local function tick()
 		if broker and os.time() - last_gw_try >= backoff then
 			last_gw_try = os.time()
 			mqtt_state = "connecting"
-			local okc, err = pcall(client.connect, client, broker, 1883, 60)
+			local okc, err = pcall(function()
+		if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
+		client.connect(client, broker, 1883, 60)
+	end)
 			if not connected then
 				-- 断连（M2b 修：原判据 okc=pcall 成功，loop 断连后仍成功 → 兜底永不触发）
 				backoff = math.min(backoff * 2, 60)
@@ -938,7 +952,10 @@ local function tick()
 					broker = discover_broker()
 					if broker then
 						log("re-discovered broker: " .. broker)
-						pcall(client.connect, client, broker, 1883, 60)
+						pcall(function()
+		if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
+		client.connect(client, broker, 1883, 60)
+	end)
 					end
 				end
 				if not connected then
@@ -950,7 +967,10 @@ local function tick()
 			if broker then
 				mqtt_state = "connecting"
 				log("discovered broker: " .. broker)
-				pcall(client.connect, client, broker, 1883, 60)
+				pcall(function()
+		if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
+		client.connect(client, broker, 1883, 60)
+	end)
 			else
 				if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
 			end

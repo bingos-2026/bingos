@@ -40,7 +40,10 @@ if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
 	os.exit(0)
 end
-local broker_host = cursor:get("wacd", "main", "broker_host") or "127.0.0.1"
+local broker_host = (cursor:get("wacd", "main", "broker_host")) or "127.0.0.1"
+-- 量产鉴权：wacd 自身 MQTT 凭据（mosquitto passwd 同名用户）
+local MQ_USER = (cursor:get("wacd", "main", "mqtt_user"))
+local MQ_PASS = (cursor:get("wacd", "main", "mqtt_pass"))
 local base_t      = (cursor:get("wacd", "main", "base_topic")) or "wac/ap"
 
 uloop.init()
@@ -196,9 +199,76 @@ local function disc_broadcast()
 	end
 end
 
+-- ====== 量产鉴权（21a）：per-AP MQTT 凭据签发 ======
+-- mosquitto password_file + credentials.json 台账双写；claim 时随 payload 下发给 agent
+-- 位置：依赖 shell/writef/sha256（disc 区内定义），必须在其后（20a 前向引用坑同款）
+local CRED_PATH = "/etc/wac/credentials.json"
+local PW_FILE = "/etc/mosquitto/passwd"
+local function cred_issue(sn)
+	local f = io.open(CRED_PATH, "r")
+	local creds = {}
+	if f then
+		local raw = f:read("*a")
+		f:close()
+		local okj, t = pcall(cjson.decode, raw)
+		if okj and type(t) == "table" then creds = t end
+	end
+	if creds[sn] and creds[sn].password then return creds[sn] end
+	local pass = sha256(tostring(os.time()) .. tostring(math.random(1e6, 1e9))):sub(1, 16)
+	-- OpenWrt 不打包含 mosquitto_passwd（21a 实锤 rc=127）→ 手搓 $6$ 行（格式照 mosquitto 2.0
+	-- password_mosq.c：user:$6$<b64(salt12)>$<b64(SHA512(password..salt))>，$7$=pbkdf2 不手搓）
+	-- salt 直读 /dev/urandom 12 字节（设备无 od 工具，21a 实锤）
+	local f = io.open("/dev/urandom", "rb")
+	if not f then
+		log("cred_issue: urandom unavailable")
+		return nil
+	end
+	local salt_bin = f:read(12) or ""
+	f:close()
+	if #salt_bin ~= 12 then
+		log("cred_issue: salt gen failed")
+		return nil
+	end
+	writef("/tmp/wacd.salt", salt_bin)
+	local hash_hex = shell("printf '%s' '" .. pass .. "' | cat - /tmp/wacd.salt | openssl dgst -sha512")
+	hash_hex = (hash_hex:match("= ([%x]+)")) or ""
+	-- busybox 精简无 sha512sum/od（21a 实锤），openssl dgst 在（输出 "SHA2-512(stdin)= hex"）
+	-- 注意 match 必须锚定 "= "：裸 %x+ 会命中标题里的 "512"（21a 实锤）
+	if not hash_hex or #hash_hex ~= 128 then
+		log("cred_issue: sha512 failed")
+		return nil
+	end
+	local hash_bin = {}
+	for i = 1, 64 do
+		hash_bin[i] = string.char(tonumber(hash_hex:sub(2 * i - 1, 2 * i), 16))
+	end
+	writef("/tmp/wacd.hashbin", table.concat(hash_bin))
+	local salt64 = shell("base64 /tmp/wacd.salt"):gsub("[^%w%+/=]", "")
+	local hash64 = shell("base64 /tmp/wacd.hashbin"):gsub("[^%w%+/=]", "")
+	os.remove("/tmp/wacd.salt")
+	os.remove("/tmp/wacd.hashbin")
+	local line = sn .. ":$6$" .. salt64 .. "$" .. hash64 .. "\n"
+	local pf = io.open(PW_FILE, "a")
+	if not pf then
+		log("cred_issue: cannot open " .. PW_FILE)
+		return nil
+	end
+	pf:write(line)
+	pf:close()
+	shell("/etc/init.d/mosquitto reload 2>/dev/null || /etc/init.d/mosquitto restart")
+	creds[sn] = { username = sn, password = pass }
+	writef(CRED_PATH, cjson.encode(creds))
+	log("cred issued for " .. sn .. " (user=" .. sn .. ")")
+	return creds[sn]
+end
+
 local function connect_mqtt()
 	-- lua-mosquitto：connect 对无监听端口 pcall 也成功，状态以 ON_* 回调为准（M2a 坑 8）
-	pcall(function() client:connect(broker_host, 1883) end)
+	-- 量产鉴权：wacd 自身凭据取 uci（wacd main mqtt_user/mqtt_pass）；空=匿名仅实验室
+	pcall(function()
+		if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
+		client:connect(broker_host, 1883, 60)
+	end)
 end
 connect_mqtt()
 
@@ -431,12 +501,17 @@ local methods = {
 				local ok, p = pcall(cjson.decode, msg.payload)
 				if ok and type(p) == "table" then payload = p end
 			end
-			send_async(sn, "claim", {}, function(r)
+			-- 量产鉴权：claim 前签发 per-AP 随机密码 → mosquitto_passwd 登记 → reload →
+			-- 凭据塞进 claim payload 由 agent 写 uci；AC 侧留底 /etc/wac/credentials.json（21a）
+			local cred = cred_issue(sn)
+			local claim_p = {}
+			if cred then claim_p.credentials = cred end
+			send_async(sn, "claim", claim_p, function(r)
 				if r.code ~= "ok" then
 					log("adopt " .. sn .. " claim -> " .. tostring(r.code))
 					return
 				end
-				log("adopt " .. sn .. " claimed")
+				log("adopt " .. sn .. " claimed (credentials_applied=" .. tostring(r.credentials_applied) .. ")")
 				if type(payload) == "table" then
 					send_async(sn, "config", payload, function(r2)
 						if r2.code == "ok" and r2.applied_hash then
