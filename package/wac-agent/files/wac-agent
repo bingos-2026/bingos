@@ -102,26 +102,27 @@ local function radio_band(devsec)
 	return b
 end
 
-local function canonical_cfg()
+local function canonical_cfg(c)
+	c = c or cursor
 	local t = {}
-	cursor:foreach("wireless", "wifi-device", function(s)
+	c:foreach("wireless", "wifi-device", function(s)
 		t[#t+1] = table.concat({
 			"radio:" .. radio_band(s[".name"]),
-			"channel="  .. tostring(cursor:get("wireless", s[".name"], "channel") or "auto"),
-			"htmode="   .. tostring(cursor:get("wireless", s[".name"], "htmode") or ""),
-			"txpower="  .. tostring(cursor:get("wireless", s[".name"], "txpower") or ""),
-			"beacon="   .. tostring(cursor:get("wireless", s[".name"], "beacon_int") or ""),
-			"dtim="     .. tostring(cursor:get("wireless", s[".name"], "dtim") or ""),
-			"disabled=" .. tostring(cursor:get("wireless", s[".name"], "disabled") or "0"),
+			"channel="  .. tostring(c:get("wireless", s[".name"], "channel") or "auto"),
+			"htmode="   .. tostring(c:get("wireless", s[".name"], "htmode") or ""),
+			"txpower="  .. tostring(c:get("wireless", s[".name"], "txpower") or ""),
+			"beacon="   .. tostring(c:get("wireless", s[".name"], "beacon_int") or ""),
+			"dtim="     .. tostring(c:get("wireless", s[".name"], "dtim") or ""),
+			"disabled=" .. tostring(c:get("wireless", s[".name"], "disabled") or "0"),
 		})
 	end)
-	cursor:foreach("wireless", "wifi-iface", function(s)
+	c:foreach("wireless", "wifi-iface", function(s)
 		if s.managed == "1" or s.factory == "1" then
 			t[#t+1] = table.concat({
 				"wlan:" .. tostring(s.device or "") .. ":" .. (s[".name"] or ""),
 				"ssid="       .. tostring(s.ssid or ""),
 				"encryption=" .. tostring(s.encryption or "none"),
-				"key_ver="    .. tostring(cursor:get("wac-agent", "keyver", s[".name"]) or "0"),
+				"key_ver="    .. tostring(c:get("wac-agent", "keyver", s[".name"]) or "0"),
 				"hidden="     .. tostring(s.hidden or "0"),
 				"disabled="   .. tostring(s.disabled or "0"),
 				"vlan="       .. tostring(s.vlan_id or s.network or ""),
@@ -175,7 +176,12 @@ local function hmac_sha256(key, msg)
 	return sha256(table.concat(ko) .. sha256_raw(table.concat(ki) .. msg))
 end
 
-local function applied_hash() return sha256(canonical_cfg()) end
+local function applied_hash()
+	-- 每次新建 cursor：运行中的 cursor 是进程内缓存，外部 uci commit 对它失明，
+	-- 缓存值会让漂移自愈的比对恒等、永不触发（=y 固件实锤，Pitfall 17a）
+	local c = uci.cursor()
+	return sha256(canonical_cfg(c))
+end
 
 -- ---------------------------------------------------------------- 驱动抽象
 local driver = (cursor:get("wac-agent", "main", "driver")) or "auto"
