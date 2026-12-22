@@ -1,0 +1,12 @@
+#!/bin/sh
+# 54d：WAC 侧对时服务——劫持 lan.bingos → 本机 LAN IP（dnsmasq address），并开 busybox ntpd server
+LANIP=$(uci -q get network.lan.ipaddr)
+[ -n "$LANIP" ] || exit 0
+if uci -q get dhcp.@dnsmasq[0] >/dev/null; then
+	HAVE=$(uci -q get dhcp.@dnsmasq[0].address | grep -c "lan.bingos")
+	[ "${HAVE:-0}" -eq 0 ] && uci add_list dhcp.@dnsmasq[0].address="/lan.bingos/$LANIP"
+	uci -q commit dhcp
+fi
+uci -q set system.@system[0].enable_server="1"
+uci -q commit system
+exit 0
