@@ -45,7 +45,7 @@ define Package/wacd/install
 	$(INSTALL_BIN) ./files/etc/uci-defaults/94-wac-ntp-hijack $(1)/etc/uci-defaults/
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/94-wac-ntp-hijack $(1)/etc/hotplug.d/iface/
-	 ./files/etc/mosquitto/acl /etc/mosquitto/acl
+	$(INSTALL_DATA) ./files/etc/mosquitto/acl $(1)/etc/mosquitto/acl
 endef
 
 $(eval $(call BuildPackage,wacd))
