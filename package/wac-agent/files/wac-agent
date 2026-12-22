@@ -68,6 +68,7 @@ local KICK = {
 }
 
 local start_time = os.time()
+local conn_fails = 0 -- mqtt 连接连续失败计数（3 次到顶触发重发现，20b）
 local ubus_conn = ubus.connect()
 if not ubus_conn then log("cannot connect to ubus"); os.exit(1) end
 
@@ -904,6 +905,7 @@ local function tick()
 	end
 	local okl, rcl = pcall(client.loop, client, 150)
 	if connected then
+		conn_fails = 0
 		if not okl then mqtt_state = "error" end
 		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash() }, true)
 		clients_report(false)
@@ -927,7 +929,21 @@ local function tick()
 			if not connected then
 				-- 断连（M2b 修：原判据 okc=pcall 成功，loop 断连后仍成功 → 兜底永不触发）
 				backoff = math.min(backoff * 2, 60)
-				if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
+				conn_fails = conn_fails + 1
+				-- 坏 broker 不死心：连续 3 次失败（退避到顶）强制重发现——
+				-- 上游路由器 1883 可能误命中，不能永久缓存（20b 实锤 .20.1 connecting 死循环）
+				if conn_fails >= 3 then
+					conn_fails = 0
+					log("broker " .. broker .. " unreachable after 3 tries, re-discovering")
+					broker = discover_broker()
+					if broker then
+						log("re-discovered broker: " .. broker)
+						pcall(client.connect, client, broker, 1883, 60)
+					end
+				end
+				if not connected then
+					if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
+				end
 			end
 		elseif not broker then
 			broker = discover_broker()
