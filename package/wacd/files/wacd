@@ -204,6 +204,24 @@ end
 -- 位置：依赖 shell/writef/sha256（disc 区内定义），必须在其后（20a 前向引用坑同款）
 local CRED_PATH = "/etc/wac/credentials.json"
 local PW_FILE = "/etc/mosquitto/passwd"
+local ACL_PATH = "/etc/mosquitto/acl"
+-- AC 启动自举：ACL 缺 maintainer 段则写入（wacd 全通）；conf 需 acl_file 指向 ACL_PATH
+do
+	local need = true
+	local af = io.open(ACL_PATH, "r")
+	if af then
+		local raw = af:read("*a") or ""
+		af:close()
+		need = not raw:find("user maintainer")
+	end
+	if need then
+		local af = io.open(ACL_PATH, "a")
+		if af then
+			af:write("user maintainer\ntopic readwrite #\n")
+			af:close()
+		end
+	end
+end
 local function cred_issue(sn)
 	local f = io.open(CRED_PATH, "r")
 	local creds = {}
@@ -255,6 +273,12 @@ local function cred_issue(sn)
 	end
 	pf:write(line)
 	pf:close()
+	-- ACL 细粒度（53a）：AP 限自己 topic；wacd(base=<wacd>) 全通由 maintainer 段保证
+	local aclf = io.open(ACL_PATH, "a")
+	if aclf then
+		aclf:write("user " .. sn .. "\ntopic readwrite " .. base_t .. "/" .. sn .. "/#\n")
+		aclf:close()
+	end
 	shell("/etc/init.d/mosquitto reload 2>/dev/null || /etc/init.d/mosquitto restart")
 	creds[sn] = { username = sn, password = pass }
 	writef(CRED_PATH, cjson.encode(creds))
