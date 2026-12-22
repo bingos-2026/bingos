@@ -42,13 +42,16 @@ end
 local sn       = cursor:get("wac-agent", "main", "sn") or "unknown"
 local base_t   = cursor:get("wac-agent", "main", "base_topic") or "wac/ap"
 local DISC = { -- 匿名段统一用 @type[0] 取值（按名 get 对匿名段返回 nil）
-	port  = tonumber(cursor:get("wac-agent", "@discovery[0]", "udp_port")) or 13581,
-	secret= cursor:get("wac-agent", "@discovery[0]", "secret") or "wac-discovery-secret",
-	gw_to = tonumber(cursor:get("wac-agent", "@discovery[0]", "gw_timeout_s")) or 10,
+	-- uci:get 双返回值必须括号截断：@discovery 段不存在时 get 返回 (nil, errmsg)，
+	-- tonumber(get(...)) 会把 errmsg 塞进第二参报错/吞参数——bind(nil) 被 pcall 吞掉后
+	-- agent 从未真正监听 UDP，发现永远落到网关兜底（20a 实锤，33a 同款坑第三次）
+	port  = tonumber((cursor:get("wac-agent", "@discovery[0]", "udp_port"))) or 13581,
+	secret= (cursor:get("wac-agent", "@discovery[0]", "secret")) or "wac-discovery-secret",
+	gw_to = tonumber((cursor:get("wac-agent", "@discovery[0]", "gw_timeout_s"))) or 10,
 }
 local FB = { -- 匿名段 @fallback[0]
 	enabled = (cursor:get("wac-agent", "@fallback[0]", "enabled") or "1") ~= "0",
-	after   = (tonumber(cursor:get("wac-agent", "@fallback[0]", "after_min")) or 30) * 60,
+	after   = (tonumber((cursor:get("wac-agent", "@fallback[0]", "after_min"))) or 30) * 60,
 	ssid    = cursor:get("wac-agent", "@fallback[0]", "ssid"),
 	psk     = cursor:get("wac-agent", "@fallback[0]", "psk"),
 	ip      = cursor:get("wac-agent", "@fallback[0]", "net_ip") or "192.168.99.1",
@@ -61,7 +64,7 @@ local FACT = { -- 匿名段 @factory[0]
 -- kick 段是匿名 section，必须用 @kick[0] 形式取值（按名 get 对匿名段返回 nil）
 local KICK = {
 	enabled = (cursor:get("wac-agent", "@kick[0]", "enabled") or "1") ~= "0",
-	rssi    = tonumber(cursor:get("wac-agent", "@kick[0]", "rssi_thr")) or -70,
+	rssi    = tonumber((cursor:get("wac-agent", "@kick[0]", "rssi_thr"))) or -70,
 }
 
 local start_time = os.time()
@@ -795,18 +798,9 @@ client.ON_DISCONNECT = function(success, rc, str)
 	log("mqtt disconnected rc=" .. tostring(rc))
 end
 
--- ---------------------------------------------------------------- 发现（§6.1：①DHCP网关 → ②UDP13581）
-local function discover_broker()
-	-- ⓪ uci 显式指定 broker（测试/特殊部署用；正式机走①②自动发现）
-	local fixed = cursor:get("wac-agent", "main", "broker_host")
-	if fixed and fixed ~= "" then return fixed, "uci_fixed" end
-	-- ① DHCP 默认网关优先：家用强假设 网关=AC
-	local gw = shell("ip route show default 2>/dev/null"):match("via%s+(%d+%.%d+%.%d+%.%d+)")
-	if gw then
-		-- 10s 内连不上即回落 ②（由主循环超时逻辑体现）
-		return gw, "dhcp_gw"
-	end
-	-- ② UDP 13581 广播（HMAC-SHA256(nonce:ts:secret)，RFC 2104；R1 简化已回收）
+-- ---------------------------------------------------------------- 发现（§6.1：②UDP13581 优先 → ①DHCP网关兜底）
+-- UDP 嗅探（②优先序；AC 周期广播签名探针，源 IP 即 broker，同 L2 最可靠）
+local function discover_udp()
 	local okn, nixio = pcall(require, "nixio")
 	if not okn then event("disc_no_udp", "nixio unavailable"); return nil end
 	local s = nixio.socket("inet", "dgram")
@@ -816,7 +810,7 @@ local function discover_broker()
 		s:bind("0.0.0.0", DISC.port)
 		s:setblocking(false)
 	end)
-	local deadline = os.time() + 5
+	local deadline = os.time() + 12 -- 须覆盖 AC 的 10s 广播周期（5s 窗曾 50% 漏听掉进网关兜底）
 	while os.time() < deadline do
 		local data, ip = s:recvfrom(2048)
 		if data then
@@ -825,13 +819,45 @@ local function discover_broker()
 				local want = hmac_sha256(DISC.secret, msg.nonce .. ":" .. msg.ts)
 				if want == msg.digest then
 					s:close()
-					return ip, "udp_broadcast"
+					return ip
 				end
 			end
 		end
 		os.execute("sleep 1")
 	end
 	s:close()
+	return nil
+end
+
+local function discover_broker()
+	-- TCP 探活：网关候选必须真有 MQTT 服务才算数（3s 超时）
+	local function probe_tcp(ip, port, to)
+		local okn, nixio = pcall(require, "nixio")
+		if not okn then return false end
+		local s = nixio.socket("inet", "stream")
+		if not s then return false end
+		local okc = false
+		pcall(function()
+			s:setopt("socket", "sndtimeo", to)
+			s:setopt("socket", "rcvtimeo", to)
+			s:connect(ip, port)
+			okc = true
+		end)
+		pcall(function() s:close() end)
+		return okc
+	end
+	-- ⓪ uci 显式指定 broker（测试/特殊部署用；正式机走①②自动发现）
+	local fixed = cursor:get("wac-agent", "main", "broker_host")
+	if fixed and fixed ~= "" then return fixed, "uci_fixed" end
+	-- ② UDP 13581 广播优先（AC 周期广播签名探针，源 IP 即 broker；同 L2 最可靠）
+	-- —— ①网关降为兜底：上游路由器也可能开 1883，盲选会指到非 AC（19a 实锤 1.1 WAN 场景）
+	local via_udp = discover_udp()
+	if via_udp then return via_udp, "udp_broadcast" end
+	-- ① DHCP 默认网关兜底：必须 TCP 探活 + 后续 mqtt 连接失败自然回落重发现
+	local gw = shell("ip route show default 2>/dev/null"):match("via%s+(%d+%.%d+%.%d+%.%d+)")
+	if gw and probe_tcp(gw, 1883, 3) then
+		return gw, "dhcp_gw"
+	end
 	return nil
 end
 

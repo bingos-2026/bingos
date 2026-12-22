@@ -98,6 +98,104 @@ client.ON_CONNECT = function(success)
 end
 client.ON_DISCONNECT = function() connected = false end
 
+-- ====== UDP 发现服务端（§6.1②）：周期广播签名探针到 255.255.255.255:13581 ======
+-- agent 嗅探校验 HMAC-SHA256(nonce:ts, secret) 后取探针源 IP 当 broker（单向，无回包）
+-- 位置红线：必须定义在 tick（L~110）之前——前向引用 local 会得 nil，pcall 静默吞掉（20a 实锤）
+local function shell(cmd)
+	local f = io.popen(cmd .. " 2>/dev/null")
+	if not f then return "" end
+	local out = f:read("*a") or ""
+	f:close()
+	return out
+end
+
+local function writef(path, s)
+	local f = io.open(path, "w")
+	if f then f:write(s); f:close() end
+end
+
+local function sha256(s)
+	local tf = os.tmpname()
+	writef(tf, s)
+	local h = (shell("sha256sum '" .. tf .. "'"):match("^(%x+)") or "")
+	os.remove(tf)
+	return h
+end
+
+local function sha256_raw(s)
+	local hex = sha256(s)
+	local out = {}
+	for i = 1, 32 do
+		out[i] = string.char(tonumber(hex:sub(2 * i - 1, 2 * i), 16))
+	end
+	return table.concat(out)
+end
+
+local function bxor8(a, b)
+	local r, p = 0, 1
+	for _ = 1, 8 do
+		local ab, bb = a % 2, b % 2
+		if ab ~= bb then r = r + p end
+		a = (a - ab) / 2
+		b = (b - bb) / 2
+		p = p * 2
+	end
+	return r
+end
+
+local function hmac_sha256(key, msg)
+	if #key > 64 then key = sha256_raw(key) end
+	local ki, ko = {}, {}
+	for j = 1, 64 do
+		local kb = j <= #key and string.byte(key, j) or 0
+		ki[j] = string.char(bxor8(kb, 0x36))
+		ko[j] = string.char(bxor8(kb, 0x5c))
+	end
+	return sha256(table.concat(ko) .. sha256_raw(table.concat(ki) .. msg))
+end
+
+local DISC_SECRET = (cursor:get("wacd", "@discovery[0]", "secret")) or "wac-discovery-secret"
+-- uci:get 双返回值必须括号截断（tonumber(get(...)) 会把 errmsg 塞进第二参，33a 同款坑）
+local DISC_PORT   = tonumber((cursor:get("wacd", "@discovery[0]", "udp_port"))) or 13581
+-- 广播必须绑定 LAN IP：255.255.255.255 走默认路由会出 WAN（19a 实锤 src=192.168.20.28），
+-- LAN 侧 agent 根本收不到。LAN IP 取 uci network.lan，取不到再 ip 命令兜底
+local DISC_SRC = (cursor:get("network", "lan", "ipaddr")) or
+	(shell("ip -4 addr show br-lan 2>/dev/null"):match("inet%s+(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1"
+local disc_sock
+local function disc_broadcast()
+	if not disc_sock then
+		local okn, nixio = pcall(require, "nixio")
+		if not okn then log("disc: nixio unavailable"); return end
+		disc_sock = nixio.socket("inet", "dgram")
+		pcall(function()
+			disc_sock:setopt("socket", "broadcast", 1)
+			disc_sock:setopt("socket", "reuseaddr", 1)
+			disc_sock:bind(DISC_SRC, 0) -- 绑 LAN IP 定向出口，源 IP=broker 地址
+			disc_sock:setblocking(false)
+		end)
+	end
+	local nonce = sha256(tostring(os.time()) .. tostring(math.random(1e6, 1e9)))
+	local ts = os.time()
+	local probe = cjson.encode({
+		wac_disc = true, nonce = nonce, ts = ts,
+		digest = hmac_sha256(DISC_SECRET, nonce .. ":" .. ts),
+	})
+	local okb, errb = pcall(function() disc_sock:sendto(probe, "255.255.255.255", DISC_PORT) end)
+	log("disc bcast ok=" .. tostring(okb) .. (okb and "" or (" err=" .. tostring(errb))))
+	-- 同机 agent 收不到本机广播（Linux 广播不环回）——补一份 127.0.0.1 单发，
+	-- 源 IP=127.0.0.1，同机 agent 发现 broker=127.0.0.1 语义正确（19a 实锤：1.1 自身
+	-- agent 永远收不到 LAN 广播，掉进网关兜底选了上游路由器）
+	local okl, nixio2 = pcall(require, "nixio")
+	if okl and nixio2 then
+		local lo = nixio2.socket("inet", "dgram")
+		pcall(function()
+			lo:setblocking(false)
+			lo:sendto(probe, "127.0.0.1", DISC_PORT)
+			lo:close()
+		end)
+	end
+end
+
 local function connect_mqtt()
 	-- lua-mosquitto：connect 对无监听端口 pcall 也成功，状态以 ON_* 回调为准（M2a 坑 8）
 	pcall(function() client:connect(broker_host, 1883) end)
@@ -118,6 +216,11 @@ tick = function()
 	local last = f and tonumber((f:read("*l"))) or 0
 	if f then f:close() end
 	if now - last >= 30 then touch_hb() end
+	-- 发现探针：每 10s 广播一次（agent 无预配 broker/无网关时嗅探源 IP 上线）
+	if now - (last_disc or 0) >= 10 then
+		last_disc = now
+		pcall(disc_broadcast)
+	end
 	if not connected and now % 5 == 0 then connect_mqtt() end
 	uloop.timer(tick, 100)
 end
