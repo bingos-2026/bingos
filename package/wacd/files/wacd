@@ -25,6 +25,40 @@ local ONLINE_WINDOW = 90 -- s，status 判在线窗
 
 local function log(msg) os.execute("logger -t wacd '" .. tostring(msg) .. "'") end
 
+-- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json {"<sn>": "<hash>"}
+-- 由管理面（claim/config 下发后）写入；check/aps 据此判漂移。
+-- 每次现读不缓存（文件极小；外部进程可能直接改文件，缓存会造成 stale 判据——实测踩坑）
+local EXPECTED_PATH = "/etc/wac/expected.json"
+local function expected(sn)
+	local f = io.open(EXPECTED_PATH, "r")
+	if not f then return nil end
+	local ok, t = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	if ok and type(t) == "table" then return t[sn] end
+	return nil
+end
+
+local function expected_set(sn, hash)
+	local cur = {}
+	local f = io.open(EXPECTED_PATH, "r")
+	if f then
+		local ok, t = pcall(cjson.decode, f:read("*a"))
+		f:close()
+		if ok and type(t) == "table" then cur = t end
+	end
+	cur[sn] = hash
+	local tmp = EXPECTED_PATH .. ".tmp"
+	f = io.open(tmp, "w")
+	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, EXPECTED_PATH) end
+end
+
+local function drift_of(a, sn)
+	local e = expected(sn)
+	if not e then return "no_expected" end
+	if not a.applied_hash then return "unknown" end
+	return (a.applied_hash == e) and "clean" or "drift"
+end
+
 local cursor = uci.cursor()
 if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
@@ -137,10 +171,57 @@ local methods = {
 					hello_ts = a.hello, status_ts = a.status_ts, seen_ts = a.seen,
 					uptime = a.uptime, applied_hash = a.applied_hash, state = a.state,
 					last_event = a.last_event, kicks = a.kicks, events = a.events,
+					expected_hash = expected(sn),
+					drift = drift_of(a, sn),
 				}
 			end
 			conn:reply(req, { aps = out, code = "ok" })
 		end, {},
+	},
+	-- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json { sn: hash }
+	-- check：全量在线 AP 比对 applied_hash vs expected → drift 清单
+	check = {
+		function(req)
+			local now = os.time()
+			local out = {}
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW then
+					out[#out+1] = {
+						sn = sn, online = 1,
+						applied_hash = a.applied_hash, expected_hash = expected(sn),
+						drift = drift_of(a, sn),
+					}
+				end
+			end
+			conn:reply(req, { aps = out, code = "ok" })
+		end, {},
+	},
+	-- 批量下发：对全部在线 AP 串行 send（每台 6s 窗），回 per-sn result
+	send_all = {
+		function(req, msg)
+			local now = os.time()
+			local results = {}
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW then
+					local id = ("ac-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+					local payload = {}
+					if type(msg.payload) == "string" and msg.payload ~= "" then
+						local ok, p = pcall(cjson.decode, msg.payload)
+						if ok and type(p) == "table" then payload = p end
+					end
+					pending[id] = { done = false }
+					pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = msg.cmd, payload = payload })
+					local deadline = os.time() + SEND_TIMEOUT
+					while os.time() < deadline and not pending[id].done do
+						pcall(function() client:loop(20) end)
+						uloop.timer(function() end, 10):set(10)
+					end
+					results[#results+1] = { sn = sn, result = pending[id].res or { code = "timeout" } }
+					pending[id] = nil
+				end
+			end
+			conn:reply(req, { results = results, code = "ok" })
+		end, { cmd = "required", payload = "string" },
 	},
 	send = {
 		function(req, msg)
@@ -168,6 +249,10 @@ local methods = {
 			end
 			local r = pending[id].res or { code = "timeout", note = "no result in " .. SEND_TIMEOUT .. "s" }
 			pending[id] = nil
+			-- config 成功 → 结果里的 applied_hash 登记为该 sn 的期望值（check 巡检基准）
+			if msg.cmd == "config" and r.code == "ok" and r.applied_hash then
+				expected_set(sn, r.applied_hash)
+			end
 			conn:reply(req, r)
 		end, { sn = "required", payload = "required", id = "string", cmd = "string" },
 	},
