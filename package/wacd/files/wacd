@@ -31,6 +31,7 @@ local last_sub_ts = 0 -- 54b 订阅自愈计时
 local aps = {}        -- sn -> 台账
 local pending = {}    -- id -> {res=tbl|nil, done=bool}
 local repair_queue = {} -- selfheal 异步修复队列
+local heal_drifted      -- 58d：自愈主体前向声明（定义在 ubus 表前，tick 周期自动化调用）
 -- 定时器/闭包强引用注册表：uloop 对匿名闭包疑似弱引用，首跳即被 GC
 -- （tick 有 local upvalue 强引用所以活；poll 链匿名闭包实测死在第二跳）
 local timer_refs = {}
@@ -372,6 +373,19 @@ tick = function()
 		connected = false
 	end
 	local now = os.time()
+	-- 58d：漂移自愈自动化（定案：漂移检查/自愈是 WAC↔WAP 内部机制，用户不参与）
+	-- 每 300s 扫一轮在线 AP：drift 的自动重推 desired（最小间隔 600s 防抖，避免 AP 收敛期反复推）
+	if now - (last_auto_heal or 0) >= 300 then
+		last_auto_heal = now
+		pcall(function()
+			if now - (last_heal_ts or 0) < 600 then return end
+			local queue = heal_drifted()
+			if #queue > 0 then
+				last_heal_ts = now
+				log("auto-selfheal " .. #queue .. " drifted ap(s): " .. table.concat(queue, ","))
+			end
+		end)
+	end
 	-- 订阅自愈：每 60s 幂等重发（重复订阅无害；治 broker 侧重启/会话态丢失）
 	if connected and now - (last_sub_ts or 0) >= 60 then
 		last_sub_ts = now
@@ -616,32 +630,11 @@ local methods = {
 	-- 结果写台账+期望值，事后用 check 验收。无 desired 的 drift AP 报 no_desired 不动
 	selfheal = {
 		function(req)
-			local now = os.time()
 			local out = {}
-			local desired = desired_load()
-			local queue = {}
-			for sn, a in pairs(aps) do
-				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW and drift_of(a, sn) == "drift" then
-					if type(desired[sn]) ~= "table" then
-						out[#out+1] = { sn = sn, action = "skipped", reason = "no_desired" }
-					else
-						out[#out+1] = { sn = sn, action = "accepted", note = "repair in background; verify via check" }
-						queue[#queue+1] = sn
-					end
-				end
+			local queue = heal_drifted()
+			for _, sn in ipairs(queue) do
+				out[#out+1] = { sn = sn, action = "accepted", note = "repair in background; verify via check" }
 			end
-			repair_queue = queue
-			local function step()
-				local sn = table.remove(repair_queue, 1)
-				if not sn then return end
-				-- 全异步：send_async 非阻塞，poll 链回执后写台账再下一台（间隔 2s）
-				send_async(sn, "config", desired_load()[sn], function(r)
-					if r.code == "ok" and r.applied_hash then expected_set(sn, r.applied_hash) end
-					log("selfheal " .. sn .. " -> " .. tostring(r.code))
-					uloop.timer(step, 2000)
-				end)
-			end
-			if #queue > 0 then uloop.timer(step, 100) end
 			conn:reply(req, { repaired = out, code = "ok" })
 		end, {},
 	},
@@ -735,6 +728,31 @@ local methods = {
 		end, { sn = "required", payload = "required", id = "string", cmd = "string" },
 	},
 }
+-- 58d：自愈主体（ubus selfheal 与 tick 周期自动化共用）：对 drift 的在线 AP 重推 desired，返回入队 SN 清单
+heal_drifted = function()
+	local queue = {}
+	local desired = desired_load()
+	for sn, a in pairs(aps) do
+		if a.status_ts and (os.time() - a.status_ts) <= ONLINE_WINDOW and drift_of(a, sn) == "drift" then
+			if type(desired[sn]) == "table" then
+				queue[#queue+1] = sn
+			end
+		end
+	end
+	repair_queue = queue
+	local function step()
+		local sn = table.remove(repair_queue, 1)
+		if not sn then return end
+		-- 全异步：send_async 非阻塞，poll 链回执后写台账再下一台（间隔 2s）
+		send_async(sn, "config", desired_load()[sn], function(r)
+			if r.code == "ok" and r.applied_hash then expected_set(sn, r.applied_hash) end
+			log("selfheal " .. sn .. " -> " .. tostring(r.code))
+			uloop.timer(step, 2000)
+		end)
+	end
+	if #queue > 0 then uloop.timer(step, 100) end
+	return queue
+end
 conn:add({ wacd = methods })
 
 local start_time = os.time()
