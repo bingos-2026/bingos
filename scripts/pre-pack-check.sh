@@ -35,9 +35,13 @@ if [ -d "$R" ]; then
   else
     [ ! -f "$R/usr/sbin/wacd" ] && ok "wacd 不在 rootfs（AP 线定案）" || bad "wacd 在 rootfs（检查 .config wacd=m）"
   fi
-  # 3.2 agent + mosquitto-ssl
+  # 3.2 agent（两线都要）+ mosquitto acl（仅 WAC——broker 侧出厂 ACL 最小集；WAP 不跑 broker）
   [ -f "$R/usr/sbin/wac-agent" ] && ok "wac-agent 在 rootfs" || bad "wac-agent 缺失"
-  [ -f "$R/etc/mosquitto/acl" ] && ok "出厂 acl 骨架在 rootfs" || bad "acl 骨架缺失"
+  if [ "$LINE" = WAC ]; then
+    [ -f "$R/etc/mosquitto/acl" ] && ok "出厂 acl 骨架在 rootfs" || bad "acl 骨架缺失"
+  else
+    [ ! -f "$R/etc/mosquitto/acl" ] && ok "WAP 无 acl（不跑 broker，定案）" || bad "WAP rootfs 不应有 acl（broker 专属）"
+  fi
   # 3.3 固化脚本：按线检查（WAP=100-wap-ap-mode; WAC=48-wac-ntp-hijack+95）
   if [ "$LINE" = WAP ]; then
     F="$R/etc/uci-defaults/100-bingo-wap-ap-mode"
