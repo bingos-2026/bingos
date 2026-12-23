@@ -43,6 +43,7 @@ local sn       = cursor:get("wac-agent", "main", "sn") or "unknown"
 local base_t   = cursor:get("wac-agent", "main", "base_topic") or "wac/ap"
 -- MQTT 凭据（量产鉴权 §：claim 时 AC 签发 per-AP 密码写入此；空=匿名仅实验室）
 local MQ_USER  = cursor:get("wac-agent", "main", "mqtt_user")
+local auth_fail = 0   -- 57b：认证失败连续计数（3 次降级匿名）
 local MQ_PASS  = cursor:get("wac-agent", "main", "mqtt_pass")
 local DISC = { -- 匿名段统一用 @type[0] 取值（按名 get 对匿名段返回 nil）
 	-- uci:get 双返回值必须括号截断：@discovery 段不存在时 get 返回 (nil, errmsg)，
@@ -795,6 +796,7 @@ client.ON_CONNECT = function(success, rc, str)
 		connected = true
 		mqtt_state = "online"
 		backoff = 2
+		auth_fail = 0
 		disconn_since = nil
 		clear_window()          -- hello 恢复即出窗（§6.4 事件驱动，窗口标志同步清）
 		fallback_clear()
@@ -805,6 +807,23 @@ client.ON_CONNECT = function(success, rc, str)
 			reboot_reason = "normal"
 		end
 		log("mqtt connected to " .. tostring(broker))
+	else
+		-- 57b：认证失败自愈降级——AC 重装/hardening 后 broker 台账清空，AP 手里的旧凭据
+		-- 被拒（rc=4 not authorized）会死循环重连收不到 claim。连续 3 次认证失败→清凭据
+		-- 转匿名连接，自动认领链路重新签发找回（匿名段权限最小集，可接受）
+		if rc == 4 or rc == 5 then
+			auth_fail = (auth_fail or 0) + 1
+			log("mqtt auth failed rc=" .. tostring(rc) .. " (" .. auth_fail .. "/3)")
+			if auth_fail >= 3 and MQ_USER then
+				log("auth degraded to anonymous after 3 failures; waiting for auto-adopt reissue")
+				local c = uci.cursor()
+				c:delete("wac-agent", "main", "mqtt_user")
+				c:delete("wac-agent", "main", "mqtt_pass")
+				c:commit("wac-agent")
+				MQ_USER = nil
+				os.execute("/etc/init.d/wac-agent restart >/dev/null 2>&1 &")
+			end
+		end
 	end
 end
 
