@@ -85,7 +85,11 @@ client.ON_MESSAGE = function(mid, topic, payload)
 			adopt_auto[sn] = (adopt_auto[sn] or 0) + 1
 			if adopt_auto[sn] <= 3 then
 				log("auto-adopt candidate " .. sn .. " (try " .. adopt_auto[sn] .. (msg.noauth and ", noauth" or "") .. ")")
-				uloop.timer(function() if auto_adopt then auto_adopt(sn) end end, 6000)
+				-- timer 对象必须强引用（20a 系坑：uloop.timer 返回值被 GC 则回调静默丢失）
+				timer_refs["adopt-" .. sn] = uloop.timer(function()
+					timer_refs["adopt-" .. sn] = nil
+					if auto_adopt then auto_adopt(sn) end
+				end, 6000)
 			else
 				log("auto-adopt give-up " .. sn .. " after 3 tries; use ubus adopt manually")
 			end
