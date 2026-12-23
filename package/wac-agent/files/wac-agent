@@ -600,6 +600,9 @@ local function hello_payload()
 		proto_ver = PROTO_VER, applied_hash = applied_hash(),
 		last_reboot_reason = reboot_reason or "normal", managed = is_managed(),
 		name = "AP-" .. sn:sub(-6),
+		-- 56b：匿名连接标志——AP 刷机后凭据丢失而 AC 台账 claimed 残留时，
+		-- AC 据此强制重走认领（否则鸡生蛋死锁：无凭据连不上收 claim）
+		noauth = MQ_USER == nil,
 		caps = { set_led = true, prefer_ap = false, kick = true },  -- v2.1 §4 能力位：AC 据此决定下发
 	}
 end

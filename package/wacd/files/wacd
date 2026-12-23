@@ -79,10 +79,12 @@ client.ON_MESSAGE = function(mid, topic, payload)
 		a.hello = os.time()
 		a.sw = msg.sw or msg.version
 		-- 未认领 SN 的 hello 触发自动认领（限 3 次；已认领 AP 的 hello 不重触发——AC 重启后重认领幂等无害）
-		if not a.claimed then
+		-- 56b：noauth（匿名连接）无视 claimed 残留强制重认领——AP 刷机后凭据丢失、AC 台账 claimed 未清的场景
+		if not a.claimed or msg.noauth then
+			if msg.noauth then adopt_auto[sn] = 0 end
 			adopt_auto[sn] = (adopt_auto[sn] or 0) + 1
 			if adopt_auto[sn] <= 3 then
-				log("auto-adopt candidate " .. sn .. " (try " .. adopt_auto[sn] .. ")")
+				log("auto-adopt candidate " .. sn .. " (try " .. adopt_auto[sn] .. (msg.noauth and ", noauth" or "") .. ")")
 				uloop.timer(function() if auto_adopt then auto_adopt(sn) end end, 6000)
 			else
 				log("auto-adopt give-up " .. sn .. " after 3 tries; use ubus adopt manually")
