@@ -3,6 +3,7 @@
 topic write wac/ap/+/hello
 topic write wac/ap/+/status
 topic write wac/ap/+/claim
+topic write wac/ap/+/result
 topic read wac/ap/+/cmd
 user maintainer
 topic readwrite #

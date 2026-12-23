@@ -333,6 +333,7 @@ end
 -- ---------------------------------------------------------------- 配置落地 + 自愈（P0-6）
 local applying = false
 local last_heal = 0
+local last_hello = 0
 local set_window, clear_window  -- 前向声明（apply_config 回滚自愈路径要用）
 
 -- M2b：apply/verify 长循环阻塞 uloop（心跳定时器停摆），wd-monitor 会误杀——循环内直写心跳
@@ -600,6 +601,9 @@ local function hello_payload()
 		proto_ver = PROTO_VER, applied_hash = applied_hash(),
 		last_reboot_reason = reboot_reason or "normal", managed = is_managed(),
 		name = "AP-" .. sn:sub(-6),
+		-- 56b：匿名连接标志——AP 刷机后凭据丢失而 AC 台账 claimed 残留时，
+		-- AC 据此强制重走认领（否则鸡生蛋死锁：无凭据连不上收 claim）
+		noauth = MQ_USER == nil,
 		caps = { set_led = true, prefer_ap = false, kick = true },  -- v2.1 §4 能力位：AC 据此决定下发
 	}
 end
@@ -928,6 +932,12 @@ local function tick()
 		conn_fails = 0
 		if not okl then mqtt_state = "error" end
 		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash() }, true)
+		-- 56b：周期 hello（30s）——hello 原来只在 ON_CONNECT 发一次，AC 重启后台账清空后
+		-- 收不到 hello 就无法触发自动认领（noauth 重认领依赖周期 hello），实锤后补
+		if os.time() - (last_hello or 0) >= 30 then
+			last_hello = os.time()
+			pub(base_t .. "/" .. sn .. "/hello", hello_payload())
+		end
 		clients_report(false)
 		-- 托管硬锁：managed 且 desired 存在时自愈漂移（60s 比对 + 5min 限速）
 		if is_managed() and os.time() - last_heal >= 300 then

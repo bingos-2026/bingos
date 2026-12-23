@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wac-agent
 PKG_VERSION:=0.1
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 PKG_LICENSE:=GPL-2.0
 PKG_MAINTAINER:=BingOS WAC
 
@@ -47,6 +47,8 @@ define Package/wac-agent/install
 	$(INSTALL_BIN) ./files/wd-monitor.init $(1)/etc/init.d/wd-monitor
 	$(INSTALL_CONF) ./files/wac-agent.config $(1)/etc/config/wac-agent
 	$(INSTALL_DATA) ./files/README.wac-agent $(1)/etc/wac/README
+	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
+	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/wac-agent.json $(1)/usr/share/rpcd/acl.d/wac-agent.json
 endef
 
 $(eval $(call BuildPackage,wac-agent))
