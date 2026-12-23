@@ -1,0 +1,16 @@
+{
+	"读取 wacd 状态": {
+		"read": {
+			"ubus": {
+				"wacd": [ "status", "aps", "check" ]
+			}
+		}
+	},
+	"下发 wacd 管理命令": {
+		"write": {
+			"ubus": {
+				"wacd": [ "adopt", "send", "send_all", "selfheal" ]
+			}
+		}
+	}
+}

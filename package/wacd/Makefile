@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wacd
 PKG_VERSION:=0.1
-PKG_RELEASE:=46
+PKG_RELEASE:=47
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -49,6 +49,8 @@ define Package/wacd/install
 	$(INSTALL_DATA) ./files/etc/mosquitto/acl $(1)/etc/mosquitto/acl
 	$(INSTALL_DIR) $(1)/usr/libexec
 	$(INSTALL_BIN) ./files/usr/libexec/wac-hardening.sh $(1)/usr/libexec/wac-hardening.sh
+	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
+	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/wacd.json $(1)/usr/share/rpcd/acl.d/wacd.json
 endef
 
 $(eval $(call BuildPackage,wacd))
