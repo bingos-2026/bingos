@@ -22,7 +22,8 @@ echo "== 烤前预检 [$LINE] =="
 [ "$BR" = "$WANT" ] && ok "分支=$BR" || bad "分支=$BR 应为 $WANT"
 
 # ── 2. 工作区干净（untracked 残留会进 rootfs——V0835 污染实锤）──
-DIRTY=$(git status -s | grep -v '^??' | head -5)
+# 工作区干净（untracked 残留会进 rootfs——V0835 污染实锤）；.bingo-pack-stamp 是打包流程自身产物，排除
+DIRTY=$(git status -s | grep -v '^??' | grep -v 'bingo-pack-stamp' | head -5)
 [ -z "$DIRTY" ] && ok "无未提交修改" || bad "有未提交修改: $DIRTY"
 UNTR=$(git status -s | grep '^??' | grep -E 'luci-theme-bingo|wacd|wac-agent' | head -5)
 [ -z "$UNTR" ] && ok "关键包无 untracked 残留" || bad "untracked 残留: $UNTR"
