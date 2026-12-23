@@ -75,6 +75,15 @@ client.ON_MESSAGE = function(mid, topic, payload)
 	local a = aps[sn]
 	if not a then a = { sn = sn, kicks = 0, events = 0 }; aps[sn] = a end
 	a.seen = os.time()
+	-- 58c：上线时间=台账里首次 seen（AP 正常连到 AC 的时刻），只在首次记录、后续不覆盖
+	if not a.online_ts then a.online_ts = a.seen end
+	-- 58c：AP 列表画像字段（hello/status 上报：名称/型号/IP/MAC/SSID 分组/用户数）
+	if msg.name then a.name = msg.name end
+	if msg.model then a.model = msg.model end
+	if msg.mac then a.mac = msg.mac end
+	if msg.ip then a.ip = msg.ip end
+	if msg.ssid then a.ssid = msg.ssid end
+	if msg.clients then a.clients = msg.clients end
 	if topic:find("/hello$") then
 		a.hello = os.time()
 		a.sw = msg.sw or msg.version
@@ -576,6 +585,9 @@ local methods = {
 					last_event = a.last_event, kicks = a.kicks, events = a.events,
 					expected_hash = expected(sn),
 					drift = drift_of(a, sn),
+					-- 58c：AP 列表画像（名称/型号/IP/MAC/SSID 分组/用户数/上线时间）
+					name = a.name, model = a.model, ip = a.ip, mac = a.mac,
+					ssid = a.ssid, clients = a.clients, online_ts = a.online_ts,
 				}
 			end
 			conn:reply(req, { aps = out, code = "ok" })

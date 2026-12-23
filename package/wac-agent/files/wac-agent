@@ -596,27 +596,18 @@ local function event(etype, msg)
 	pub(base_t .. "/" .. sn .. "/event", { type = etype, msg = msg, ts = now })
 end
 
-local function hello_payload()
-	return {
-		sn = sn, model = model, fw = fw, mac = macaddr, ip = get_ipv4(),
-		proto_ver = PROTO_VER, applied_hash = applied_hash(),
-		last_reboot_reason = reboot_reason or "normal", managed = is_managed(),
-		name = "AP-" .. sn:sub(-6),
-		-- 56b：匿名连接标志——AP 刷机后凭据丢失而 AC 台账 claimed 残留时，
-		-- AC 据此强制重走认领（否则鸡生蛋死锁：无凭据连不上收 claim）
-		noauth = MQ_USER == nil,
-		caps = { set_led = true, prefer_ap = false, kick = true },  -- v2.1 §4 能力位：AC 据此决定下发
-	}
+-- 58b：AP 名称取真实 hostname（原合成名 AP-XXXXXX），AC 端 AP 列表展示用
+local function hostname()
+	local h = shell("uci -q get system.@system[0].hostname"):gsub("%s+", "")
+	return (h ~= "" and h) or ("AP-" .. sn:sub(-6))
 end
 
--- ---------------------------------------------------------------- clients 去抖（v2.1 §4.5）
-local prev_clients = {}
-local last_report = 0
-local last_full = 0
-
+-- 58b：SSID 分组画像（主人/访客/物联网）——按 BingOS uci wireless 段名约定：
+--   访客=wifi_guest2g/wifi_guest5g，物联网=wifi_iot，其余 mode=ap 段=主人网络
+-- mtwifi 的 wifi-iface 无 ifname 选项（ra0/rax0 运行时才生成），
+-- 接口名从 network.wireless status 的 radio->interfaces 动态取（58b 上移到 SSID 画像前，
+-- 避免 clients_count 引用后置 local 落空成 global nil 的隐形雷区）
 local function wifi_ifaces()
-	-- mtwifi 的 wifi-iface 无 ifname 选项（ra0/rax0 运行时才生成），
-	-- 接口名从 network.wireless status 的 radio->interfaces 动态取
 	local out = {}
 	local st = ubus_conn:call("network.wireless", "status", {})
 	if st then
@@ -632,6 +623,63 @@ local function wifi_ifaces()
 	end
 	return out
 end
+
+local function ssid_profile()
+	local out = { main = {}, guest = {}, iot = {} }
+	local fh = io.popen("uci -q show wireless 2>/dev/null")
+	if not fh then return out end
+	local sec = {}
+	for ln in fh:lines() do
+		local k, v = ln:match("^wireless%.([%w_]+)%.([^=]+)=(.*)$")
+		if k then
+			sec[k] = sec[k] or {}
+			sec[k][v] = (sec[k][v] or ""):gsub("^'", ""):gsub("'$", "")
+		end
+	end
+	fh:close()
+	for k, s in pairs(sec) do
+		local ssid = s.ssid
+		if ssid and s.mode == "ap" and s.disabled ~= "1" then
+			local grp = "main"
+			if k:find("^wifi_guest") then grp = "guest"
+			elseif k == "wifi_iot" then grp = "iot" end
+			out[grp][#out[grp]+1] = ssid
+		end
+	end
+	return out
+end
+
+-- 58b：在线客户端总数（assoclist results 求和，mtwifi 采集链）
+local function clients_count()
+	local n = 0
+	for _, ifn in ipairs(wifi_ifaces()) do
+		local r = ubus_conn:call("iwinfo", "assoclist", { device = ifn })
+		if r and type(r.results) == "table" then n = n + #r.results end
+	end
+	return n
+end
+
+local function hello_payload()
+	return {
+		sn = sn, model = model, fw = fw, mac = macaddr, ip = get_ipv4(),
+		proto_ver = PROTO_VER, applied_hash = applied_hash(),
+		last_reboot_reason = reboot_reason or "normal", managed = is_managed(),
+		name = hostname(),
+		ssid = ssid_profile(),
+		clients = clients_count(),
+		-- 56b：匿名连接标志——AP 刷机后凭据丢失而 AC 台账 claimed 残留时，
+		-- AC 据此强制重走认领（否则鸡生蛋死锁：无凭据连不上收 claim）
+		noauth = MQ_USER == nil,
+		caps = { set_led = true, prefer_ap = false, kick = true },  -- v2.1 §4 能力位：AC 据此决定下发
+	}
+end
+
+-- ---------------------------------------------------------------- clients 去抖（v2.1 §4.5）
+local prev_clients = {}
+local last_report = 0
+local last_full = 0
+
+-- clients 去抖（v2.1 §4.5）
 
 -- mtwifi 适配（A2/M3 发现①）：mac80211 的 hostapd.<iface> ubus 对象不存在，
 -- 正确数据源 = iwinfo assoclist（mtwifi 只注册全局 hostapd 配置面对象）
@@ -950,7 +998,7 @@ local function tick()
 	if connected then
 		conn_fails = 0
 		if not okl then mqtt_state = "error" end
-		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash() }, true)
+		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), name = hostname(), model = model, mac = macaddr, ip = get_ipv4(), ssid = ssid_profile(), clients = clients_count() }, true)
 		-- 56b：周期 hello（30s）——hello 原来只在 ON_CONNECT 发一次，AC 重启后台账清空后
 		-- 收不到 hello 就无法触发自动认领（noauth 重认领依赖周期 hello），实锤后补
 		if os.time() - (last_hello or 0) >= 30 then
