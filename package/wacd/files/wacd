@@ -62,6 +62,11 @@ local function pub(topic, tbl, retain)
 	client:publish(topic, cjson.encode(tbl), 1, retain or false)
 end
 
+-- bootstrap claim 自动化（56a）：匿名 AP hello → 延迟自动签发+claim，免手工 adopt
+-- 前向声明（Lua local 位置红线：实体在 cred_issue/send_async 定义之后以赋值形式落位）
+local auto_adopt
+local adopt_auto = {}   -- sn -> 尝试次数（防重+限次）
+
 client.ON_MESSAGE = function(mid, topic, payload)
 	local sn = topic:match("^" .. base_t:gsub("%.", "%%.") .. "/([^/]+)/")
 	if not sn or sn == "wacd" or not payload or payload == "" then return end
@@ -73,6 +78,16 @@ client.ON_MESSAGE = function(mid, topic, payload)
 	if topic:find("/hello$") then
 		a.hello = os.time()
 		a.sw = msg.sw or msg.version
+		-- 未认领 SN 的 hello 触发自动认领（限 3 次；已认领 AP 的 hello 不重触发——AC 重启后重认领幂等无害）
+		if not a.claimed then
+			adopt_auto[sn] = (adopt_auto[sn] or 0) + 1
+			if adopt_auto[sn] <= 3 then
+				log("auto-adopt candidate " .. sn .. " (try " .. adopt_auto[sn] .. ")")
+				uloop.timer(function() if auto_adopt then auto_adopt(sn) end end, 6000)
+			else
+				log("auto-adopt give-up " .. sn .. " after 3 tries; use ubus adopt manually")
+			end
+		end
 	elseif topic:find("/status$") then
 		a.status_ts = os.time()
 		a.uptime = msg.uptime
@@ -456,6 +471,24 @@ local function send_async(sn, cmd, payload, on_done)
 	timer_refs["poll-" .. id] = poll
 	timer_refs["t-" .. id] = uloop.timer(poll, 500)
 	return id
+end
+
+-- bootstrap claim 自动化（56a）：未认领 AP 自动签发凭据+claim（只发证不推 config——
+-- 无线配置由 AC 页面/管理面后续下发；claim 发证即关默认 SSID，决议 I）
+auto_adopt = function(sn)
+	local a = aps[sn]
+	if not a or a.claimed then return end
+	if not ap_online(sn) then log("auto-adopt " .. sn .. " offline, next hello retries") return end
+	local cred = cred_issue(sn)
+	if not cred then log("auto-adopt " .. sn .. " cred_issue failed") return end
+	send_async(sn, "claim", { credentials = cred }, function(r)
+		if r.code == "ok" then
+			a.claimed = true
+			log("auto-adopt " .. sn .. " claimed (credentials_applied=" .. tostring(r.credentials_applied) .. ")")
+		else
+			log("auto-adopt " .. sn .. " claim -> " .. tostring(r.code) .. " (hello retry window)")
+		end
+	end)
 end
 
 -- 离线补推：取队首一条重发；result ok 即丢弃；失败 tries+1 重排队，3 次封顶丢弃（52a）
