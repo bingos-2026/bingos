@@ -48,6 +48,8 @@ if [ -d "$R" ]; then
     [ -f "$R/etc/uci-defaults/94-wac-ntp-hijack" ] && ok "94-ntp-hijack 在 rootfs" || bad "94 缺失"
     [ -f "$R/etc/hotplug.d/iface/94-wac-ntp-hijack" ] && ok "hotplug 跟随在 rootfs" || bad "hotplug 缺失"
     [ -f "$R/etc/uci-defaults/95-wacd-mosquitto-listener" ] && ok "95-listener 在 rootfs" || bad "95 缺失"
+    # 3.3b 55d hardening 脚本（V1709 not found 实锤：加文件忘加 Makefile install）
+    [ -f "$R/usr/libexec/wac-hardening.sh" ] && ok "hardening.sh 在 rootfs" || bad "hardening.sh 缺失"
   fi
   # 3.4 版本台账（低于台账=组装配旧 ipk 坑）
   VW=$(grep Version "$R/usr/lib/opkg/info/wacd.control" 2>/dev/null | sed 's/.*-//')
