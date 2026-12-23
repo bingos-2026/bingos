@@ -50,8 +50,8 @@ if [ -d "$R" ]; then
     [ -f "$R/etc/uci-defaults/95-wacd-mosquitto-listener" ] && ok "95-listener 在 rootfs" || bad "95 缺失"
   fi
   # 3.4 版本台账（低于台账=组装配旧 ipk 坑）
-  VW=$(grep Version "$R/usr/lib/opkg/info/wacd.control" 2>/dev/null | grep -o 'r[0-9]*')
-  VA=$(grep Version "$R/usr/lib/opkg/info/wac-agent.control" 2>/dev/null | grep -o 'r[0-9]*')
+  VW=$(grep Version "$R/usr/lib/opkg/info/wacd.control" 2>/dev/null | sed 's/.*-//')
+  VA=$(grep Version "$R/usr/lib/opkg/info/wac-agent.control" 2>/dev/null | sed 's/.*-//')
   ok "wacd=$VW agent=$VA（人工核对台账: WAC线 wacd≥r42 agent≥r5）"
 else
   echo "  - rootfs 未生成（首次烤制后重跑本脚本复核）"
