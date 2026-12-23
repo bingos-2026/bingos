@@ -416,6 +416,8 @@ local function apply_config(cfg)
 		local dev = dev_by_band[r.band or ""]
 		if dev then
 			cursor:set("wireless", dev, "channel", tostring(r.channel or "auto"))
+			-- 58j：协议模式 hwmode（mtwifi 基础模式：2G=11b/11g，5G=11a；n/ac/ax 由 htmode 表达）
+			if r.hwmode then cursor:set("wireless", dev, "hwmode", r.hwmode) end
 			if r.htmode then cursor:set("wireless", dev, "htmode", r.htmode) end
 			if r.txpower then cursor:set("wireless", dev, "txpower", tostring(r.txpower)) end
 			if r.beacon_int then cursor:set("wireless", dev, "beacon_int", tostring(r.beacon_int)) end
@@ -423,7 +425,9 @@ local function apply_config(cfg)
 			if r.disabled ~= nil then cursor:set("wireless", dev, "disabled", tostring(r.disabled)) end
 		end
 	end
+	-- 58j：cfg.wlan == nil → 纯射频调整，不动受管 wlan（旧逻辑无条件删受管 wlan，空 wlan 下发会把 SSID 全清掉）
 	local created = {}
+	if cfg.wlan ~= nil then
 	for i, w in ipairs(cfg.wlan or {}) do
 		local dev = dev_by_band[w.band or w.radio or ""]
 		if dev then
@@ -445,6 +449,7 @@ local function apply_config(cfg)
 			res.code = "partial"; res.reason = "no_device_band_" .. tostring(w.band or w.radio)
 		end
 	end
+	end -- 58j：cfg.wlan ~= nil 才重建受管 wlan
 	-- key_ver 单独存（不落 wireless 配置；不进 wireless、进 hash）
 	if not cursor:get("wac-agent", "keyver") then cursor:set("wac-agent", "keyver", "wlankeyver") end
 	for name, w in pairs(created) do cursor:set("wac-agent", "keyver", name, tostring(w.key_ver or 0)) end
@@ -630,10 +635,10 @@ local function ssid_profile()
 	if not fh then return out end
 	local sec = {}
 	for ln in fh:lines() do
-		local k, v = ln:match("^wireless%.([%w_]+)%.([^=]+)=(.*)$")
+		local k, f, val = ln:match("^wireless%.([%w_]+)%.([^=]+)=(.*)$")
 		if k then
 			sec[k] = sec[k] or {}
-			sec[k][v] = (sec[k][v] or ""):gsub("^'", ""):gsub("'$", "")
+			sec[k][f] = (val or ""):gsub("^'", ""):gsub("'$", "")
 		end
 	end
 	fh:close()
