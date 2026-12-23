@@ -88,7 +88,7 @@ client.ON_MESSAGE = function(mid, topic, payload)
 				-- timer 对象必须强引用（20a 系坑：uloop.timer 返回值被 GC 则回调静默丢失）
 				timer_refs["adopt-" .. sn] = uloop.timer(function()
 					timer_refs["adopt-" .. sn] = nil
-					if auto_adopt then auto_adopt(sn) end
+					if auto_adopt then auto_adopt(sn, msg.noauth and true or nil) end
 				end, 6000)
 			else
 				log("auto-adopt give-up " .. sn .. " after 3 tries; use ubus adopt manually")
@@ -481,9 +481,11 @@ end
 
 -- bootstrap claim 自动化（56a）：未认领 AP 自动签发凭据+claim（只发证不推 config——
 -- 无线配置由 AC 页面/管理面后续下发；claim 发证即关默认 SSID，决议 I）
-auto_adopt = function(sn)
+-- 56b：noauth 场景 force=true——台账 claimed 残留（AP 刷机丢凭据）时必须放行，否则静默 return 死锁
+auto_adopt = function(sn, force)
 	local a = aps[sn]
-	if not a or a.claimed then return end
+	if not a or (a.claimed and not force) then return end
+	if a.claimed and force then a.claimed = nil end  -- 重新签发后由 claim 回执重建标志
 	if not ap_online(sn) then log("auto-adopt " .. sn .. " offline, next hello retries") return end
 	local cred = cred_issue(sn)
 	if not cred then log("auto-adopt " .. sn .. " cred_issue failed") return end
