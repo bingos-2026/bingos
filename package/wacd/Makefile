@@ -47,6 +47,8 @@ define Package/wacd/install
 	$(INSTALL_BIN) ./files/etc/hotplug.d/iface/94-wac-ntp-hijack $(1)/etc/hotplug.d/iface/
 	$(INSTALL_DIR) $(1)/etc/mosquitto
 	$(INSTALL_DATA) ./files/etc/mosquitto/acl $(1)/etc/mosquitto/acl
+	$(INSTALL_DIR) $(1)/usr/libexec
+	$(INSTALL_BIN) ./files/usr/libexec/wac-hardening.sh $(1)/usr/libexec/wac-hardening.sh
 endef
 
 $(eval $(call BuildPackage,wacd))
