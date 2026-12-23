@@ -1,0 +1,15 @@
+{
+	"wac-agent": {
+		"description": "WAC agent status access",
+		"read": {
+			"ubus": {
+				"wac-agent": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"wac-agent": [ "status" ]
+			}
+		}
+	}
+}
