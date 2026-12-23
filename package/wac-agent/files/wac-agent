@@ -822,10 +822,12 @@ local function discover_udp()
 		s:bind("0.0.0.0", DISC.port)
 		s:setblocking(false)
 	end)
-	local deadline = os.time() + 12 -- 须覆盖 AC 的 10s 广播周期（5s 窗曾 50% 漏听掉进网关兜底）
-	while os.time() < deadline do
+	-- 54f：窗用循环计数而非 os.time——fresh 无 RTC 设备时钟可疯狂(1970/旧时戳)，time+12 窗为 0 秒落兜底自持
+	-- 54f2：过滤本机源探针——AP 镜像自带 wacd 时本机也广播，agent 收到自机探针会自持闭环
+	local lan_ip = shell("uci -q get network.lan.ipaddr"):gsub("%s+", "")
+	for _ = 1, 12 do
 		local data, ip = s:recvfrom(2048)
-		if data then
+		if data and ip and ip ~= "127.0.0.1" and ip ~= lan_ip then
 			local okj, msg = pcall(cjson.decode, data)
 			if okj and msg.wac_disc and msg.nonce and msg.ts and msg.digest then
 				local want = hmac_sha256(DISC.secret, msg.nonce .. ":" .. msg.ts)
