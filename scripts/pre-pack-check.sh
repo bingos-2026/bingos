@@ -44,7 +44,7 @@ if [ -d "$R" ]; then
   fi
   # 3.3 固化脚本：按线检查（WAP=100-wap-ap-mode; WAC=48-wac-ntp-hijack+95）
   if [ "$LINE" = WAP ]; then
-    F="$R/etc/uci-defaults/100-bingo-wap-ap-mode"
+    F="$R/etc/uci-defaults/999-bingo-wap-ap-mode"
     [ -f "$F" ] && ok "100-wap-ap-mode 在 rootfs" || bad "100-wap-ap-mode 缺失"
     [ -f "$F" ] && grep -q 'set system.ntp.server' "$F" && ok "ntp 用 set（add_list 静默丢坑已防）" || bad "ntp 未用 set"
     [ -f "$F" ] && [ "$(tail -1 "$F" | grep -c 'exit 0')" -ge 1 ] && grep -qE 'disable' "$F" && ok "wacd disable 段生效（无 exit0 死代码）" || bad "48/100 死代码或缺 disable"
