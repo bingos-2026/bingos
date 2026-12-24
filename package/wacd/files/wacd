@@ -23,7 +23,20 @@ local HB_MS     = 30000
 local SEND_TIMEOUT = 6   -- s，cmd→result 回执窗
 local ONLINE_WINDOW = 90 -- s，status 判在线窗
 
-local function log(msg) os.execute("logger -t wacd '" .. tostring(msg) .. "'") end
+-- 58n：独立日志——不进 syslog/logread，写 /tmp/log/wacd.log（512KB 轮转 .old，tmpfs 重启即清）
+local function log(msg)
+	local LOGDIR = "/tmp/log"
+	os.execute("mkdir -p " .. LOGDIR)
+	local line = os.date("%b %d %H:%M:%S") .. " wacd: " .. tostring(msg):gsub("[%z\1-\31\127]", " ") .. "\n"
+	local p = LOGDIR .. "/wacd.log"
+	local f = io.open(p, "a")
+	if not f then return end
+	f:write(line); f:close()
+	local fh = io.open(p, "r")
+	if fh then local n = fh:seek("end"); fh:close()
+		if n > 524288 then os.execute("mv " .. p .. " " .. p .. ".old") end
+	end
+end
 
 -- ====== 状态（必须在所有引用它的辅助函数之前声明，M2a 坑 0 / selfheal 崩溃实锤）======
 local connected = false
