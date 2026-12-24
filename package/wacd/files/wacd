@@ -623,11 +623,12 @@ auto_adopt = function(sn, force)
 	if not ap_online(sn) then log("auto-adopt " .. sn .. " offline, next hello retries") return end
 	local cred = cred_issue(sn)
 	if not cred then log("auto-adopt " .. sn .. " cred_issue failed") return end
+	a.claimed = true  -- 58q：claim pub 发出即置位——claim 处理 ~29s，hello 30s 周期重发造成循环噪声（21:3x 实锤）；回执失败再重开
 	send_async(sn, "claim", { credentials = cred }, function(r)
 		if r.code == "ok" then
-			a.claimed = true
 			log("auto-adopt " .. sn .. " claimed (credentials_applied=" .. tostring(r.credentials_applied) .. ")")
 		else
+			a.claimed = nil  -- 回执失败重开窗口，下个 hello 重试
 			log("auto-adopt " .. sn .. " claim -> " .. tostring(r.code) .. " (hello retry window)")
 		end
 	end)
