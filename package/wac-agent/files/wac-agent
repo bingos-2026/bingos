@@ -277,6 +277,18 @@ end
 
 -- ---------------------------------------------------------------- 兜底 SSID（§6.6）
 local fallback_active = false
+local function fallback_revoke(reason)
+	if not fallback_active then return end
+	log("fallback revoke: " .. tostring(reason))
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.fallback == "1" then cursor:delete("wireless", s[".name"]) end
+	end)
+	cursor:delete("network", "wacfallback")
+	cursor:delete("dhcp", "wacfallback")
+	cursor:commit("network"); cursor:commit("dhcp"); cursor:commit("wireless")
+	os.execute("/etc/init.d/network reload >/dev/null 2>&1; /etc/init.d/dnsmasq restart >/dev/null 2>&1; wifi >/dev/null 2>&1")
+	fallback_active = false
+end
 local function fallback_ensure()
 	if fallback_active or not FB.enabled then return end
 	local today = os.date("%Y%m%d")
@@ -1005,6 +1017,8 @@ local function tick()
 	if connected then
 		conn_fails = 0
 		if not okl then mqtt_state = "error" end
+		-- r11：断联自愈闭环——broker 恢复即自动撤 fallback SSID/mini-DHCP，主链路复位，无需人工干预
+		if fallback_active then fallback_revoke("broker reconnected") end
 		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), name = hostname(), model = model, mac = macaddr, ip = get_ipv4(), ssid = ssid_profile(), clients = clients_count() }, true)
 		-- 56b：周期 hello（30s）——hello 原来只在 ON_CONNECT 发一次，AC 重启后台账清空后
 		-- 收不到 hello 就无法触发自动认领（noauth 重认领依赖周期 hello），实锤后补
@@ -1056,17 +1070,32 @@ local function tick()
 				end
 			end
 		elseif not broker then
-			broker = discover_broker()
-			if broker then
-				mqtt_state = "connecting"
-				log("discovered broker: " .. broker)
-				pcall(function()
-		if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
-		client.connect(client, broker, 1883, 60)
-	end)
-			else
-				if os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
+			-- r11：发现限频（discover_udp 一次阻塞 ~12s，每 tick 盲调会把主循环拖死）+ 失败可观测
+			if os.time() - (last_disc_try or 0) >= 10 then
+				last_disc_try = os.time()
+				disc_fails = (disc_fails or 0) + 1
+				broker = discover_broker()
+				if broker then
+					disc_fails = 0
+					mqtt_state = "connecting"
+					log("discovered broker: " .. broker)
+					pcall(function()
+						if MQ_USER and MQ_PASS then client:login_set(MQ_USER, MQ_PASS) end
+						client.connect(client, broker, 1883, 60)
+					end)
+				else
+					if disc_fails % 5 == 0 then log("broker discover fail x" .. disc_fails) end
+					-- r11 看门狗：fallback 已激活仍长时间找不到 broker → 网络面可能自伤（fallback reload 竞争态），
+					-- 整机复位 network+wireless 一轮（1 小时限速），让 DHCP/主链路重新自举
+					if fallback_active and disc_fails >= 300 and os.time() - (last_watchdog or 0) >= 3600 then
+						last_watchdog = os.time()
+						log("watchdog: fallback active but no broker for too long, restarting network+wireless")
+						fallback_active = false
+						os.execute("/etc/init.d/network reload >/dev/null 2>&1; wifi >/dev/null 2>&1")
+					end
+				end
 			end
+			if not broker and os.time() - (disconn_since or os.time()) >= FB.after then fallback_ensure() end
 		end
 	end
 	tick_timer:set(1000)
