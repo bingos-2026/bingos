@@ -426,6 +426,7 @@ local function apply_config(cfg)
 	if applying then return { code = "busy" } end
 	applying = true
 	local res = { code = "ok" }
+	log("apply_config begin: wlan=" .. tostring(type(cfg.wlan)) .. " radio=" .. tostring(type(cfg.radio)) .. " sections=" .. tostring(type(cfg.sections)) .. " lan=" .. tostring(type(cfg.lan)))
 	local backup = DIR .. "/wireless.bak"
 	shell("cp /etc/config/wireless " .. backup)
 
@@ -896,10 +897,12 @@ end
 
 -- ---------------------------------------------------------------- cmd 分发（v2.1 §4.3 + v4.0 增补）
 local function handle_cmd(topic, payload)
+	-- 58q：cmd 接收日志——收到什么命令一目了然（排 broker→agent 链路）
+	log("cmd recv: " .. (payload:match('"type"%s*:%s*"([^"]+)"') or "?") .. " (" .. #payload .. "B)")
 	local okj, cmd = pcall(cjson.decode, payload)
 	if not okj or not cmd or not cmd.id then return end
 	local rp = base_t .. "/" .. sn .. "/result"
-	if cmd_cache[cmd.id] then pub(rp, { id = cmd.id, replay = true, result = cmd_cache[cmd.id].result }); return end
+	if cmd_cache[cmd.id] then log("cmd replay: " .. cmd.id); pub(rp, { id = cmd.id, replay = true, result = cmd_cache[cmd.id].result }); return end
 	local result = { code = "unknown_type", type = cmd.type }
 	local p = cmd.payload or {}
 
@@ -930,7 +933,7 @@ local function handle_cmd(topic, payload)
 		set_window("reboot", 90)                       -- §6.4 reboot=90s
 		shell("logread > " .. DIR .. "/wd.snapshot.cmd; sync")
 		result = { code = "ok" }
-		pub(rp, { id = cmd.id, result = result })
+		log("cmd done: " .. cmd.id .. " -> " .. tostring(result.code)); pub(rp, { id = cmd.id, result = result })
 		cache_put(cmd.id, result)
 		os.execute("sleep 1; reboot")
 		return
@@ -938,7 +941,7 @@ local function handle_cmd(topic, payload)
 		set_window("reset", 180)                       -- §6.4 reset=180s
 		do_release()
 		result = { code = "ok" }
-		pub(rp, { id = cmd.id, result = result })
+		log("cmd done: " .. cmd.id .. " -> " .. tostring(result.code)); pub(rp, { id = cmd.id, result = result })
 		cache_put(cmd.id, result)
 		os.execute("sleep 1; reboot")
 		return
@@ -968,7 +971,7 @@ local function handle_cmd(topic, payload)
 		-- M3 填充：需 802.11kv/kvr 或 mtwifi 私有 steering；当前诚实拒答避免 AC 误判已执行
 		result = { code = "unsupported", note = "steering not implemented (M3)" }
 	end
-	pub(rp, { id = cmd.id, result = result })
+	log("cmd done: " .. cmd.id .. " -> " .. tostring(result.code)); pub(rp, { id = cmd.id, result = result })
 	cache_put(cmd.id, result)
 end
 
