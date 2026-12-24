@@ -18,7 +18,7 @@ const BUILD = 'Bingo_V0';
 /* 主题版本号 <产品线>-V<pkgver>-r<release>，产品线前缀随分支：Bingo_WR / Bingo_WAC / Bingo_WAP。
  * 随 PKG_RELEASE bump 同步改（luci.mk 空 Build/Compile 会覆盖 Makefile 注入，故源文件直写，
  * r100 用户定案 -V1.0.21-rXX 格式总览展示，分支前缀沿用该格式） */
-const THEME_VER = 'BingOS_WAP-V1.0.21-r163';
+const THEME_VER = 'Bingo_WAP-V1.0.21-r164';
 const ACTIVE = /\/bingo$/.test(L.env.media || '');
 
 const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section' ], expect: { values: {} } });
@@ -45,6 +45,7 @@ const callIfDump = rpc.declare({ object: 'network.interface', method: 'dump', ex
 /* 多WAN：wan（有线）与 wwan（无线中继）两个接口的状态分开查，任一失败都 resolveDefault 兜底 */
 const callWanStatus = rpc.declare({ object: 'network.interface.wan', method: 'status', expect: { '': {} } });
 const callWwanStatus = rpc.declare({ object: 'network.interface.wwan', method: 'status', expect: { '': {} } });
+const callWacStatus = rpc.declare({ object: 'wac-agent', method: 'status' });  // 58r：被管态全站配置锁判定
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callServices = rpc.declare({ object: 'service', method: 'list', expect: { '': {} } });
@@ -1202,6 +1203,30 @@ return baseclass.extend({
 	/* 主题资源版本（icons.svg?v=xxx 三处同步的 ver），供 home 主题版本行展示 */
 	SPRITE: SPRITE,
 	THEME_VER: THEME_VER,
-	/* 主题打包版本 Bingo_V<yyyyMMddHHMM>（打包脚本注入） */
+	/* 58r：被 AC 托管时全站配置锁——ubus wac-agent status.managed=true 时禁用页面全部保存/应用按钮
+	 * 并显示托管横幅；配置唯一来源=WAC 下发，本地修改会在同步时被覆盖。配置页 render 里调 td.managedLock() */
+	managedLock: function() {
+		L.resolveDefault(callWacStatus(), null).then(function(s) {
+			if (!s || !s.managed) return;
+			var tries = 0;
+			var t = setInterval(function() {
+				var page = document.querySelector('.bingo-page') || document.querySelector('#maincontent .container');
+				if (!page && ++tries < 20) return;  /* 等 render 落 DOM（200ms×20=4s 上限） */
+				clearInterval(t);
+				if (!page) page = document.body;
+				if (page.querySelector('.managed-lock-banner')) return;  /* 幂等 */
+				var lock = document.createElement('div');
+				lock.className = 'alert-message warning managed-lock-banner';
+				lock.style.margin = '10px 0';
+				lock.innerHTML = '<h4>' + T('本设备已由 AC 统一管理', 'Managed by AC') + '</h4>' +
+					T('所有配置由 AC 下发，本地修改已锁定；请到 AC 的「AP 管理」页修改。', 'All settings are pushed from the AC. Local editing is locked — use the AC AP management page.');
+				page.insertBefore(lock, page.firstChild);
+				document.querySelectorAll('button, input[type=button], input[type=submit], select, input[type=text], input[type=password]').forEach(function(el) {
+					if (el.closest('nav') || el.closest('.alert-message')) return;
+					if (el.tagName === 'BUTTON' || el.type === 'button' || el.type === 'submit') el.disabled = true;
+				});
+			}, 200);
+		});
+	},
 	BUILD: BUILD
 });

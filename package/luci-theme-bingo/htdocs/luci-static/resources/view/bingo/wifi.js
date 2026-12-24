@@ -314,8 +314,12 @@ return view.extend({
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' }, [T('保存并应用', 'Save and apply')]);
 		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
 
+
 		/* 首页「设置 ›」带 #wifi-setting / #td-band-2g 进来：等节点进 DOM 后滚到对应区块并高亮 1.6s */
 		requestAnimationFrame(() => this.scrollToHash());
+
+		/* 58r：被管态全站配置锁 */
+		td.managedLock();
 
 		return E('div', { 'class': 'td-wifi' }, [
 			E('div', { 'class': 'td-head' }, [
