@@ -99,6 +99,7 @@ client.ON_MESSAGE = function(mid, topic, payload)
 	if msg.ssid then a.ssid = msg.ssid end
 	if msg.clients then a.clients = msg.clients end
 	if type(msg.lan) == "table" then a.lan = msg.lan end  -- 58q：AP 管理网络画像（proto/ip/netmask/gw/dns）
+	if type(msg.rf) == "table" then a.rf = msg.rf end  -- 58q4：射频现态画像（channel/hwmode/htmode/txpower）
 	if topic:find("/hello$") then
 		a.hello = os.time()
 		a.sw = msg.sw or msg.version
@@ -727,7 +728,7 @@ local methods = {
 					-- 58c：AP 列表画像（名称/型号/IP/MAC/SSID 分组/用户数/上线时间）
 					name = a.name, model = a.model, ip = a.ip, mac = a.mac,
 					ssid = a.ssid, clients = a.clients, online_ts = a.online_ts,
-					lan = a.lan,
+					lan = a.lan, rf = a.rf,
 				}
 			end
 			-- 58o：WAC 本机也是一台 AP——自身无线并入台账（self=1，配置仍走本机 Wi-Fi 页）

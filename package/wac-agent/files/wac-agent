@@ -774,6 +774,22 @@ local function lan_profile()
 	}
 end
 
+-- 58q4：射频现态画像——各 band 的 channel/hwmode/htmode/txpower（UI 弹层预填用）
+local function rf_profile()
+	local arr = {}
+	cursor:foreach("wireless", "wifi-device", function(s)
+		if not s.band then return end
+		arr[#arr+1] = {
+			band = s.band,
+			channel = s.channel or "auto",
+			hwmode = s.hwmode or "",
+			htmode = s.htmode or "",
+			txpower = s.txpower or "",
+		}
+	end)
+	return arr
+end
+
 local function hello_payload()
 	return {
 		sn = sn, model = model, fw = fw, mac = macaddr, ip = get_ipv4(),
@@ -1115,7 +1131,7 @@ local function tick()
 		if not okl then mqtt_state = "error" end
 		-- r11：断联自愈闭环——broker 恢复即自动撤 fallback SSID/mini-DHCP，主链路复位，无需人工干预
 		if fallback_active then fallback_revoke("broker reconnected") end
-		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), name = hostname(), model = model, mac = macaddr, ip = get_ipv4(), ssid = ssid_profile(), clients = clients_count(), lan = lan_profile() }, true)
+		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), name = hostname(), model = model, mac = macaddr, ip = get_ipv4(), ssid = ssid_profile(), clients = clients_count(), lan = lan_profile(), rf = rf_profile() }, true)
 		-- 56b：周期 hello（30s）——hello 原来只在 ON_CONNECT 发一次，AC 重启后台账清空后
 		-- 收不到 hello 就无法触发自动认领（noauth 重认领依赖周期 hello），实锤后补
 		if os.time() - (last_hello or 0) >= 30 then
