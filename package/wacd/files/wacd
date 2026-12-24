@@ -576,6 +576,35 @@ local function send_once(sn, cmd, payload)
 	return r
 end
 
+-- 58o：WAC 本机 AP 条目——本机无线并入台账（self=1，配置仍走本机 Wi-Fi 页，不走 adopt）
+local function readf(p) local f = io.open(p, "r"); if not f then return nil end; local d = f:read("*a"); f:close(); return d end
+local function self_ap(now)
+	local hn = (readf("/proc/sys/kernel/hostname") or ""):gsub("%s+", "")
+	local ip = (cursor:get("network", "lan", "ipaddr")) or "192.168.1.1"
+	local mac = (shell("cat /sys/class/net/br-lan/address")):gsub("%s+", "")
+	if mac == "" or not mac:match("^%x%x:") then mac = (shell("cat /sys/class/net/eth0/address")):gsub("%s+", "") end
+	-- SSID 分组与 agent 同构：wifi_guest*→guest、wifi_iot→iot、其余 mode=ap→main
+	local ssid = { guest = {}, main = {}, iot = {} }
+	local clients = 0
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.mode ~= "ap" then return end
+		local g = s[".name"]:match("^wifi_guest") and "guest" or (s[".name"]:match("_iot$") and "iot" or "main")
+		ssid[g][#ssid[g]+1] = s.ssid or ""
+		if s.disabled ~= "1" and s.device then
+			local c = shell("iwinfo " .. s.device .. " assoclist | grep -c ESSID")
+			clients = clients + (tonumber(c:match("%d+")) or 0)
+		end
+	end)
+	for k, v in pairs(ssid) do if #v == 0 then ssid[k] = nil end end
+	local up = tonumber((readf("/proc/uptime") or "0"):match("^%d+")) or 0
+	return {
+		sn = (mac ~= "" and mac or "LOCAL"), self = 1, online = 1,
+		uptime = math.floor(up), name = hn, model = "WR3000K_V2",
+		ip = ip, mac = mac, ssid = ssid, clients = clients,
+		online_ts = now, drift = "clean",
+	}
+end
+
 local function drift_of(a, sn)
 	local e = expected(sn)
 	if not e then return "no_expected" end
@@ -617,6 +646,8 @@ local methods = {
 					ssid = a.ssid, clients = a.clients, online_ts = a.online_ts,
 				}
 			end
+			-- 58o：WAC 本机也是一台 AP——自身无线并入台账（self=1，配置仍走本机 Wi-Fi 页）
+			out[#out+1] = self_ap(now)
 			conn:reply(req, { aps = out, code = "ok" })
 		end, {},
 	},
