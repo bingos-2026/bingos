@@ -757,18 +757,28 @@ local function lan_profile()
 		local r = st and st.route or {}
 		for _, rt in ipairs(r) do
 			if rt.target == "0.0.0.0" then
-				if field == "gw" then return rt.gateway or "" end
+				if field == "gw" then return rt.nexthop or rt.gateway or "" end
 			end
 		end
 		if field == "dns" then return (st and st["dns-server"] and st["dns-server"][1]) or "" end
 		if field == "dns2" then return (st and st["dns-server"] and st["dns-server"][2]) or "" end
 		return ""
 	end
+	local function prefix_mask(n)
+		n = tonumber(n) or 24
+		local m = {}
+		for i = 0, 3 do
+			local b = (n >= 8 * (i + 1)) and 255 or ((n > 8 * i) and (256 - 2 ^ (8 - (n - 8 * i))) or 0)
+			m[#m+1] = tostring(math.floor(b))
+		end
+		return table.concat(m, ".")
+	end
 	local proto = cursor:get("network", "lan", "proto") or "dhcp"
 	return {
 		proto = proto,
 		ipaddr = (proto == "static") and (cursor:get("network", "lan", "ipaddr") or "") or ifs("address"),
-		netmask = (proto == "static") and (cursor:get("network", "lan", "netmask") or "") or ifs("mask"),
+		netmask = (proto == "static") and (cursor:get("network", "lan", "netmask") or "") or prefix_mask(ifs("mask")),
+		-- 58q6：ubus route 条目的网关字段是 nexthop（gateway 恒空实锤）
 		gateway = (proto == "static") and (cursor:get("network", "lan", "gateway") or "") or ifs("gw"),
 		dns1 = ifs("dns"), dns2 = ifs("dns2"),
 	}
