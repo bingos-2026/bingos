@@ -479,35 +479,35 @@ local function apply_config(cfg)
 	end -- 58j：cfg.wlan ~= nil 才重建受管 wlan
 	-- 58p：sections 扩展块——配置文件级同步（network/firewall/dhcp/bingo 受管段整段透传）。
 	-- 事实源=WAC 的 uci 段原文；AP 侧按 managed=1 清旧重建，非受管段（WAN/lan/agent 自身）不动
-	if type(want.sections) == "table" then
+	if type(cfg.sections) == "table" then
 		local touched = {}
-		for cfg, arr in pairs(want.sections) do
+		for cfg2, arr in pairs(cfg.sections) do
 			if type(arr) == "table" then
-				touched[cfg] = true
-				cursor:foreach(cfg, nil, function(s)
-					if s.managed == "1" and not s.fallback then cursor:delete(cfg, s[".name"]) end
+				touched[cfg2] = true
+				cursor:foreach(cfg2, nil, function(s)
+					if s.managed == "1" and not s.fallback then cursor:delete(cfg2, s[".name"]) end
 				end)
 				for _, sec in ipairs(arr) do
 					local name = sec[".name"]
 					if name and name ~= "" then
 						local typ = sec[".type"] or "section"
-						cursor:delete(cfg, name)
-						cursor:set(cfg, name, typ)
+						cursor:delete(cfg2, name)
+						cursor:set(cfg2, name, typ)
 						for k, v in pairs(sec) do
-							if k:sub(1, 1) ~= "." and k ~= "managed" then cursor:set(cfg, name, k, tostring(v)) end
+							if k:sub(1, 1) ~= "." and k ~= "managed" then cursor:set(cfg2, name, k, tostring(v)) end
 						end
-						cursor:set(cfg, name, "managed", "1")
+						cursor:set(cfg2, name, "managed", "1")
 					end
 				end
 			end
 		end
-		for cfg in pairs(touched) do cursor:commit(cfg) end
+		for cfg2 in pairs(touched) do cursor:commit(cfg2) end
 		os.execute("/etc/init.d/network reload >/dev/null 2>&1; /etc/init.d/firewall restart >/dev/null 2>&1; /etc/init.d/dnsmasq restart >/dev/null 2>&1")
 	end
 	-- 58q：WAN 配置——proto dhcp/static + ipaddr/netmask/gateway/dns。
 	-- 失联保护：写前备份 network.wan；reload 后起 watchdog，90s 内 ping 不通 broker → 自动回滚+reload
-	if type(want.lan) == "table" then
-		local w = want.wan
+	if type(cfg.lan) == "table" then
+		local w = cfg.lan
 		local mode = (w.mode == "static") and "static" or "dhcp"
 		cursor:foreach("network", "interface", function(s)
 			if s[".name"] == "lan" then

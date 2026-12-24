@@ -397,8 +397,9 @@ tick = function()
 			if now - (last_heal_ts or 0) < 600 then return end
 			-- 58p：profile 变化检测——Wi-Fi 组任一页保存后（版本 hash 变化），desired 刷新并立即重推；
 			-- expected 不手工设：agent 应用回报 applied_hash 自动对齐（764/845/869 既有链）
-			local prof = wifi_profile()
-			if prof.desired_hash ~= profile_hash_cached() then
+			local okp, prof = pcall(wifi_profile)
+			if not okp then log("wifi_profile error: " .. tostring(prof)); prof = nil end
+			if prof and prof.desired_hash ~= profile_hash_cached() then
 				profile_hash_set(prof.desired_hash)
 				local n = 0
 				for sn, a in pairs(aps) do
