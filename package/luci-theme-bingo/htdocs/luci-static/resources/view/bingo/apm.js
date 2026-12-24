@@ -66,15 +66,10 @@ return view.extend({
 		this._rows = {};
 		const st = data.st || {}, list = (data.ap && data.ap.aps) || [];
 
-		/* —— 顶部状态卡（58e 定案：AC 本机服务始终在线不显示徽标；58f：AP 状态表格并入本卡，
-		 *     去掉独立「AP 列表」卡） —— */
+		/* —— 顶部卡（58k 定案：去掉 AP 数量卡片，说明文案并入主卡标题下） —— */
 		const head = E('div', { 'class': 'card' }, [
 			E('h2', {}, T('AP 管理', 'AP Manager')),
-			E('p', { 'class': 'td-dim' }, T('集中管理所有被管 AP 的 Wi-Fi：配置由 AC 统一下发，漂移自动检查与自愈。', 'Central Wi-Fi management; drift check and self-heal are automatic.')),
-			E('div', { 'class': 'td-ovw apm-kv' },
-				E('div', { 'class': 'td-item' }, [
-					E('span', { 'class': 'td-k' }, T('AP 数量', 'APs')), E('span', {}, String(st.aps || list.length || 0))
-				]))
+			E('p', { 'class': 'td-dim' }, T('这里可以看到所有路由器/AP 的在线状态。点「配置」可以直接修改它的 Wi-Fi 射频和上网参数，改完点「保存并下发」就会自动应用到设备上，无需到设备旁边操作。', 'See all APs here. Tap Configure to change Wi-Fi radio and network settings, then Dispatch to apply remotely.'))
 		]);
 
 		/* —— 工具条 —— */
@@ -113,7 +108,9 @@ return view.extend({
 		const tableWrap = E('div', { 'class': 'apm-wrap' }, [ table ]);
 		head.appendChild(tableWrap);
 
-		for (const a of list)
+		// 58o：本机条目恒置顶（ubus aps 顺序不保证，WAC 自身永远第一行）
+		const ordered = [...list].sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0));
+		for (const a of ordered)
 			tbody.appendChild(this.row(a));
 
 		if (!list.length)
@@ -146,8 +143,13 @@ return view.extend({
 		tr.appendChild(E('td', {}, a.online_ts ? new Date(a.online_ts * 1000).toLocaleString() : '--'));
 		tr.appendChild(E('td', {}, fmtUp(a.uptime)));
 		const ops = E('td', {});
-		const btn = E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'openCfg', a.sn) }, T('配置', 'Configure'));
-		ops.appendChild(btn);
+		if (!a.self) {
+			const btn = E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'openCfg', a.sn) }, T('配置', 'Configure'));
+			ops.appendChild(btn);
+		} else {
+			/* 58o：本机 AP——配置走「主人网络/射频设置」页，不下发 adopt */
+			ops.appendChild(E('span', { 'class': 'td-dim' }, T('本机', 'Local')));
+		}
 		tr.appendChild(ops);
 		this._rows[a.sn] = { tr: tr, data: a };
 		return tr;
@@ -166,17 +168,33 @@ return view.extend({
 		if (row && !row.data.online)
 			ui.addNotification(null, E('p', {}, T('该 AP 当前离线，配置将在其上线后由补推/自愈链路送达。', 'AP offline; config will arrive via queue/self-heal.')), 'warning');
 
+		const data = (row && row.data) || {};
+		const lan = data.lan || {};
+		/* 58q4：射频预填——AP 上报现态（htmode 反解 proto/bw） */
+		const rf = {};
+		for (const r of (data.rf || [])) rf[r.band] = r;
+		const unHt = (ht, band) => {
+			const up = String(ht || '').toUpperCase();
+			let proto = 'HE', bw = '80';
+			if (up.indexOf('HE') == 0) { proto = 'HE'; bw = up.slice(2); }
+			else if (up.indexOf('VHT') == 0) { proto = 'VHT'; bw = up.slice(3); }
+			else if (up.indexOf('HT') == 0) { proto = 'HT'; bw = up.slice(2); }
+			else { proto = 'NOHT'; bw = '20'; }
+			return { proto: proto == 'HE' ? '11ax' : proto == 'VHT' ? '11ac' : proto == 'HT' ? '11n' : (band == '2g' ? '11g' : '11a'), bw: bw };
+		};
+		const r2g = rf['2g'] || {}, r5g = rf['5g'] || {};
+		const u2g = unHt(r2g.htmode, '2g'), u5g = unHt(r5g.htmode, '5g');
 		const mkSel = (opts, def) => E('select', { 'class': 'cbi-input-select' },
 			opts.map(c => E('option', { value: c, selected: c == def ? 'selected' : null }, c)));
 		const f = {
-			proto2g: mkSel(['11ax', '11n', '11g'], '11ax'),
-			bw2g:    mkSel(['20', '40'], '40'),
-			chan2g:  mkSel(['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], 'auto'),
-			pwr2g:   E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: '100', placeholder: '1-100' }),
-			proto5g: mkSel(['11ax', '11ac', '11n', '11a'], '11ax'),
-			bw5g:    mkSel(['20', '40', '80', '160'], '80'),
-			chan5g:  mkSel(['auto', '36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165'], 'auto'),
-			pwr5g:   E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: '100', placeholder: '1-100' })
+			proto2g: mkSel(['11ax', '11n', '11g'], u2g.proto),
+			bw2g:    mkSel(['20', '40'], u2g.bw),
+			chan2g:  mkSel(['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], r2g.channel || 'auto'),
+			pwr2g:   E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: r2g.txpower || '100', placeholder: '1-100' }),
+			proto5g: mkSel(['11ax', '11ac', '11n', '11a'], u5g.proto),
+			bw5g:    mkSel(['20', '40', '80', '160'], u5g.bw),
+			chan5g:  mkSel(['auto', '36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165'], r5g.channel || 'auto'),
+			pwr5g:   E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: r5g.txpower || '100', placeholder: '1-100' })
 		};
 		const grid = (label, ...els) => E('div', { 'class': 'td-item' }, [ E('span', { 'class': 'td-k' }, label), ...els ]);
 		const bandBlock = (title, proto, bw, chan, pwr, bws) => E('div', { 'class': 'td-band' }, [
@@ -186,13 +204,59 @@ return view.extend({
 			grid(T('信道', 'Channel'), chan),
 			grid(T('功率 (%)', 'TX power'), pwr)
 		]);
-		const body = E('div', {}, [
+		const body = E('div', {}, []);
+		/* 58q2：弹层「射频 / 网络」标签页切换 */
+		const paneRF = E('div', {}, [
 			bandBlock(T('2.4G 射频', '2.4G radio'), f.proto2g, f.bw2g, f.chan2g, f.pwr2g),
 			bandBlock(T('5G 射频', '5G radio'), f.proto5g, f.bw5g, f.chan5g, f.pwr5g),
 			E('p', { 'class': 'td-dim' }, T('功率为最大发射功率的百分比（1-100）。下发后 AP 约 15–90s 收敛，SSID 与密码保持不变。', 'Power is % of max (1-100). Converges in 15-90s; SSID/key unchanged.'))
 		]);
 
-		ui.showModal(T('配置：', 'Configure: ') + sn, [
+		/* 58q：网络配置区——自动获取（只读显示当前 IP/掩码/网关/DNS）或手动指定 */
+		const isDhcp = (lan.proto != 'static');
+		const ro = (v) => { const e = E('input', { 'class': 'cbi-input-text', readonly: 'readonly', value: v || '--' }); e.style.background = '#f2f3f5'; e.style.color = '#8a8f99'; return e; };
+		const ed = (v, ph) => E('input', { 'class': 'cbi-input-text', value: v || '', placeholder: ph || '' });
+		f.netMode = mkSel([T('自动获取', 'DHCP'), T('手动指定', 'Static')], isDhcp ? T('自动获取', 'DHCP') : T('手动指定', 'Static'));
+		f.lanIp = isDhcp ? ro(lan.ipaddr) : ed(lan.ipaddr);
+		f.lanMask = isDhcp ? ro(lan.netmask) : ed(lan.netmask, '255.255.255.0');
+		f.lanGw = isDhcp ? ro(lan.gateway) : ed(lan.gateway);
+		f.lanDns1 = isDhcp ? ro(lan.dns1) : ed(lan.dns1);
+		f.lanDns2 = isDhcp ? ro(lan.dns2) : ed(lan.dns2);
+		const netFields = [f.lanIp, f.lanMask, f.lanGw, f.lanDns1, f.lanDns2];
+		const netBlock = E('div', { 'class': 'td-band' }, [
+			E('h3', {}, T('网络配置', 'Network')),
+			grid(T('获取方式', 'Mode'), f.netMode),
+			grid(T('IP 地址', 'IP address'), ...netFields.slice(0, 1)),
+			grid(T('子网掩码', 'Netmask'), ...netFields.slice(1, 2)),
+			grid(T('网关', 'Gateway'), ...netFields.slice(2, 3)),
+			grid(T('主 DNS', 'Primary DNS'), ...netFields.slice(3, 4)),
+			grid(T('次 DNS', 'Secondary DNS'), ...netFields.slice(4, 5)),
+			E('p', { 'class': 'td-dim' }, T('自动获取时显示当前 DHCP 获取到的地址（只读）。改错网关/IP 会触发 90s 自动回滚保护。', 'DHCP mode shows the current lease read-only. Bad static settings trigger 90s auto-rollback.'))
+		]);
+		/* 切换模式时只读/可编辑切换 */
+		f.netMode.addEventListener('change', () => {
+			const dhcp = f.netMode.value == T('自动获取', 'DHCP');
+			netFields.forEach(el => { if (dhcp) { el.setAttribute('readonly', 'readonly'); } else { el.removeAttribute('readonly'); } });
+		});
+		const paneNet = E('div', {}, [netBlock]);
+		/* tab 栏：射频 | 网络，切换 display */
+		const tabNet = E('button', { 'class': 'btn' }, T('网络', 'Network'));
+		const tabRF = E('button', { 'class': 'btn cbi-button-action important' }, T('射频', 'RF'));
+		const tabs = E('div', { 'class': 'right', style: 'margin-bottom:8px' }, [tabNet, tabRF]);
+		const showPane = (rf) => {
+			paneRF.style.display = rf ? '' : 'none';
+			paneNet.style.display = rf ? 'none' : '';
+			tabRF.className = rf ? 'btn cbi-button-action important' : 'btn';
+			tabNet.className = rf ? 'btn' : 'btn cbi-button-action important';
+		};
+		tabRF.addEventListener('click', () => showPane(true));
+		tabNet.addEventListener('click', () => showPane(false));
+		body.appendChild(tabs);
+		body.appendChild(paneRF);
+		body.appendChild(paneNet);
+		showPane(false);  /* 58q4：默认显示网络页 */
+
+		ui.showModal(T('AP 配置', 'AP Config'), [
 			body,
 			E('div', { 'class': 'right' }, [
 				E('button', { 'class': 'btn', click: ui.hideModal }, T('取消', 'Cancel')),
@@ -206,7 +270,15 @@ return view.extend({
 		            proto5g: f.proto5g.value, bw5g: f.bw5g.value, chan5g: f.chan5g.value, pwr5g: f.pwr5g.value };
 		const p = (v, def) => { const n = parseInt(v, 10); return (n >= 1 && n <= 100) ? n : def; };
 		b.pwr2g = p(b.pwr2g, 100); b.pwr5g = p(b.pwr5g, 100);
-		return callAdopt(sn, buildPayload(b)).then(function(res) {
+		/* 58q：网络配置随 payload 下发（lan=auto 只读展示不改动；static 带 5 字段） */
+		const dhcpMode = f.netMode.value == T('自动获取', 'DHCP');
+		const pl = buildPayload(b);
+		if (!dhcpMode) {
+			pl.lan = { mode: 'static', ipaddr: f.lanIp.value.trim(), netmask: f.lanMask.value.trim() || '255.255.255.0',
+			           gateway: f.lanGw.value.trim(), dns1: f.lanDns1.value.trim(), dns2: f.lanDns2.value.trim() };
+			if (!pl.lan.ipaddr) { ui.addNotification(null, E('p', {}, T('手动指定模式需要填写 IP 地址。', 'Static mode requires an IP address.')), 'error'); return; }
+		}
+		return callAdopt(sn, pl).then(function(res) {
 			ui.hideModal();
 			ui.addNotification(null, E('p', {},
 				T('已下发（%s）。AP 后台执行 claim+config，稍后刷新台账核对配置指纹。', 'Dispatched (%s); verify via inventory refresh later.').format((res && res.code) || '?')), 'info');
