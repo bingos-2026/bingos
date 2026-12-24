@@ -98,6 +98,7 @@ client.ON_MESSAGE = function(mid, topic, payload)
 	if msg.ip then a.ip = msg.ip end
 	if msg.ssid then a.ssid = msg.ssid end
 	if msg.clients then a.clients = msg.clients end
+	if type(msg.lan) == "table" then a.lan = msg.lan end  -- 58q：AP 管理网络画像（proto/ip/netmask/gw/dns）
 	if topic:find("/hello$") then
 		a.hello = os.time()
 		a.sw = msg.sw or msg.version
@@ -386,12 +387,28 @@ tick = function()
 		connected = false
 	end
 	local now = os.time()
+
 	-- 58d：漂移自愈自动化（定案：漂移检查/自愈是 WAC↔WAP 内部机制，用户不参与）
 	-- 每 300s 扫一轮在线 AP：drift 的自动重推 desired（最小间隔 600s 防抖，避免 AP 收敛期反复推）
 	if now - (last_auto_heal or 0) >= 300 then
 		last_auto_heal = now
 		pcall(function()
 			if now - (last_heal_ts or 0) < 600 then return end
+			-- 58p：profile 变化检测——Wi-Fi 组任一页保存后（版本 hash 变化），desired 刷新并立即重推；
+			-- expected 不手工设：agent 应用回报 applied_hash 自动对齐（764/845/869 既有链）
+			local prof = wifi_profile()
+			if prof.desired_hash ~= profile_hash_cached() then
+				profile_hash_set(prof.desired_hash)
+				local n = 0
+				for sn, a in pairs(aps) do
+					if a.status_ts and not a.self then
+						desired_set(sn, prof)
+						send_async(sn, "config", prof)
+						n = n + 1
+					end
+				end
+				log("profile " .. prof.desired_hash:sub(1, 8) .. " changed -> resync " .. n .. " ap(s)")
+			end
 			local queue = heal_drifted()
 			if #queue > 0 then
 				last_heal_ts = now
@@ -475,6 +492,72 @@ local function desired_set(sn, payload)
 	local tmp = DESIRED_PATH .. ".tmp"
 	local f = io.open(tmp, "w")
 	if f then f:write(cjson.encode(cur)); f:close(); os.rename(tmp, DESIRED_PATH) end
+end
+
+-- 58p：Wi-Fi 全量 profile——WAC 的主人网络/访客/物联网/射频/家长控制/黑白名单配置
+-- 是唯一事实源：所有被管 AP 的 desired = 本 profile（radio+wlan+sections 扩展块）。
+-- UI 保存后无需显式下发：tick 检测 profile hash 变化 → desired/expected 全量刷新 → drift 自愈链自动重推。
+local PROFILE_HASH_PATH = "/etc/wac/profile.hash"
+local function _profile_sections(prof)
+	-- 按页面落点采集受管段（段内逐 option 透传，AP 侧按 managed=1 清旧重建）
+	local function grab(cfg, filter)
+		local arr = {}
+		cursor:foreach(cfg, nil, function(s)
+			if not filter(s) then return end
+			local o = {}
+			for k, v in pairs(s) do o[k] = v end
+			o.managed = "1"
+			arr[#arr+1] = o
+		end)
+		if #arr > 0 then prof.sections[cfg] = arr end
+	end
+	-- 访客网络三件套（network 口/桥、firewall 区、dhcp 池）——段名约定 guest*/brguest
+	grab("network", function(s) return s[".name"]:match("^guest") or s[".name"]:match("^brguest") end)
+	grab("firewall", function(s)
+		local n = s.name or ""
+		return n:match("^guest") or n:match("家长控制") or (s.set_mark ~= nil)
+	end)
+	grab("dhcp", function(s) return s[".name"] == "guest" or s[".name"]:match("^guest") end)
+	-- 物联网兼容模式状态（bingo.iot.prev_ht 等）
+	grab("bingo", function(s) return s[".name"] == "iot" end)
+	return prof
+end
+local function wifi_profile()
+	local prof = { sections = {} }
+	_profile_sections(prof)
+	-- radio/wlan：从本机 wireless 采集（与 agent apply_config 契约同构）
+	prof.radio = {}
+	cursor:foreach("wireless", "wifi-device", function(s)
+		if not s.band then return end
+		prof.radio[#prof.radio+1] = {
+			band = s.band, channel = s.channel or "auto",
+			hwmode = s.hwmode, htmode = s.htmode,
+			txpower = s.txpower, disabled = s.disabled,
+		}
+	end)
+	prof.wlan = {}
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if s.mode ~= "ap" then return end
+		local g = s[".name"]:match("^wifi_guest") and "guest" or (s[".name"]:match("_iot$") and "iot" or "main")
+		if g ~= "main" then return end  -- 主人网络契约：guest/iot 走 sections 全量透传
+		prof.wlan[#prof.wlan+1] = {
+			band = (cursor:get("wireless", s.device, "band")), ssid = s.ssid,
+			encryption = s.encryption, key = s.key, hidden = s.hidden,
+		}
+	end)
+	local raw = cjson.encode(prof)
+	prof.desired_hash = sha256(raw)
+	return prof
+end
+local function profile_hash_cached()
+	local f = io.open(PROFILE_HASH_PATH, "r")
+	local last = f and (f:read("*l") or "") or ""
+	if f then f:close() end
+	return last
+end
+local function profile_hash_set(h)
+	local f = io.open(PROFILE_HASH_PATH, "w")
+	if f then f:write(h .. "\n"); f:close() end
 end
 
 -- 异步发送（非阻塞）：pub 后由 poll 链在 uloop timer 里查结果，绝不阻塞回调
@@ -644,6 +727,7 @@ local methods = {
 					-- 58c：AP 列表画像（名称/型号/IP/MAC/SSID 分组/用户数/上线时间）
 					name = a.name, model = a.model, ip = a.ip, mac = a.mac,
 					ssid = a.ssid, clients = a.clients, online_ts = a.online_ts,
+					lan = a.lan,
 				}
 			end
 			-- 58o：WAC 本机也是一台 AP——自身无线并入台账（self=1，配置仍走本机 Wi-Fi 页）
@@ -693,10 +777,9 @@ local methods = {
 				return
 			end
 			local payload
-			if type(msg.payload) == "string" and msg.payload ~= "" then
-				local ok, p = pcall(cjson.decode, msg.payload)
-				if ok and type(p) == "table" then payload = p end
-			end
+			-- 58p：AC 是唯一事实源——config payload 统一由 wifi_profile() 生成（radio+wlan+sections），
+			-- UI 传入的 payload 仅作触发信号被忽略；主人/访客/物联网/射频/家长控制/黑白名单全量随 profile 下发
+			payload = wifi_profile()
 			-- 量产鉴权：claim 前签发 per-AP 随机密码 → mosquitto_passwd 登记 → reload →
 			-- 凭据塞进 claim payload 由 agent 写 uci；AC 侧留底 /etc/wac/credentials.json（21a）
 			local cred = cred_issue(sn)

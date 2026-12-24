@@ -477,6 +477,62 @@ local function apply_config(cfg)
 		end
 	end
 	end -- 58j：cfg.wlan ~= nil 才重建受管 wlan
+	-- 58p：sections 扩展块——配置文件级同步（network/firewall/dhcp/bingo 受管段整段透传）。
+	-- 事实源=WAC 的 uci 段原文；AP 侧按 managed=1 清旧重建，非受管段（WAN/lan/agent 自身）不动
+	if type(want.sections) == "table" then
+		local touched = {}
+		for cfg, arr in pairs(want.sections) do
+			if type(arr) == "table" then
+				touched[cfg] = true
+				cursor:foreach(cfg, nil, function(s)
+					if s.managed == "1" and not s.fallback then cursor:delete(cfg, s[".name"]) end
+				end)
+				for _, sec in ipairs(arr) do
+					local name = sec[".name"]
+					if name and name ~= "" then
+						local typ = sec[".type"] or "section"
+						cursor:delete(cfg, name)
+						cursor:set(cfg, name, typ)
+						for k, v in pairs(sec) do
+							if k:sub(1, 1) ~= "." and k ~= "managed" then cursor:set(cfg, name, k, tostring(v)) end
+						end
+						cursor:set(cfg, name, "managed", "1")
+					end
+				end
+			end
+		end
+		for cfg in pairs(touched) do cursor:commit(cfg) end
+		os.execute("/etc/init.d/network reload >/dev/null 2>&1; /etc/init.d/firewall restart >/dev/null 2>&1; /etc/init.d/dnsmasq restart >/dev/null 2>&1")
+	end
+	-- 58q：WAN 配置——proto dhcp/static + ipaddr/netmask/gateway/dns。
+	-- 失联保护：写前备份 network.wan；reload 后起 watchdog，90s 内 ping 不通 broker → 自动回滚+reload
+	if type(want.lan) == "table" then
+		local w = want.wan
+		local mode = (w.mode == "static") and "static" or "dhcp"
+		cursor:foreach("network", "interface", function(s)
+			if s[".name"] == "lan" then
+				for _, k in ipairs({ "ipaddr", "netmask", "gateway", "dns" }) do cursor:delete("network", "lan", k) end
+			end
+		end)
+		cursor:set("network", "lan", "proto", mode)
+		if mode == "static" then
+			cursor:set("network", "lan", "ipaddr", tostring(w.ipaddr or ""))
+			cursor:set("network", "lan", "netmask", tostring(w.netmask or "255.255.255.0"))
+			cursor:set("network", "lan", "gateway", tostring(w.gateway or ""))
+			local dns = {}
+			if w.dns1 and w.dns1 ~= "" then dns[#dns+1] = tostring(w.dns1) end
+			if w.dns2 and w.dns2 ~= "" then dns[#dns+1] = tostring(w.dns2) end
+			if #dns > 0 then cursor:set("network", "lan", "dns", dns) end
+		end
+		cursor:commit("network")
+		shell("cp /etc/config/network /tmp/network.wan.bak")
+		os.execute("/etc/init.d/network reload >/dev/null 2>&1")
+		-- watchdog：90s 内 broker 不可达 → 回滚（后台一次性脚本，不阻塞 cmd 处理）
+		shell("cat > /tmp/wan-watchdog.sh <<'EOF'\n" ..
+			"#!/bin/sh\nsleep 90\nping -c 3 -W 3 " .. tostring(broker or "") .. " >/dev/null 2>&1 && exit 0\n" ..
+			"cp /tmp/network.wan.bak /etc/config/network\n/etc/init.d/network reload >/dev/null 2>&1\n" ..
+			"logger -t wac-agent 'wan watchdog: rolled back'\nEOF\nchmod +x /tmp/wan-watchdog.sh; setsid /tmp/wan-watchdog.sh >/dev/null 2>&1 &")
+	end
 	-- key_ver 单独存（不落 wireless 配置；不进 wireless、进 hash）
 	if not cursor:get("wac-agent", "keyver") then cursor:set("wac-agent", "keyver", "wlankeyver") end
 	for name, w in pairs(created) do cursor:set("wac-agent", "keyver", name, tostring(w.key_ver or 0)) end
@@ -689,6 +745,33 @@ local function clients_count()
 		if r and type(r.results) == "table" then n = n + #r.results end
 	end
 	return n
+end
+
+-- 58q：LAN 画像——AP 管理 IP 落在 lan 口（被管 AP 有线接 AC 的 LAN 桥）；uci 配置态 + ifstatus 实际态
+local function lan_profile()
+	local function ifs(field)
+		local st = ubus_conn:call("network.interface.lan", "status", {})
+		local a = st and st["ipv4-address"] and st["ipv4-address"][1]
+		if field == "address" then return a and a.address or "" end
+		if field == "mask" then return a and a.mask or "" end
+		local r = st and st.route or {}
+		for _, rt in ipairs(r) do
+			if rt.target == "0.0.0.0" then
+				if field == "gw" then return rt.gateway or "" end
+			end
+		end
+		if field == "dns" then return (st and st["dns-server"] and st["dns-server"][1]) or "" end
+		if field == "dns2" then return (st and st["dns-server"] and st["dns-server"][2]) or "" end
+		return ""
+	end
+	local proto = cursor:get("network", "lan", "proto") or "dhcp"
+	return {
+		proto = proto,
+		ipaddr = (proto == "static") and (cursor:get("network", "lan", "ipaddr") or "") or ifs("address"),
+		netmask = (proto == "static") and (cursor:get("network", "lan", "netmask") or "") or ifs("mask"),
+		gateway = (proto == "static") and (cursor:get("network", "lan", "gateway") or "") or ifs("gw"),
+		dns1 = ifs("dns"), dns2 = ifs("dns2"),
+	}
 end
 
 local function hello_payload()
@@ -1032,7 +1115,7 @@ local function tick()
 		if not okl then mqtt_state = "error" end
 		-- r11：断联自愈闭环——broker 恢复即自动撤 fallback SSID/mini-DHCP，主链路复位，无需人工干预
 		if fallback_active then fallback_revoke("broker reconnected") end
-		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), name = hostname(), model = model, mac = macaddr, ip = get_ipv4(), ssid = ssid_profile(), clients = clients_count() }, true)
+		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), name = hostname(), model = model, mac = macaddr, ip = get_ipv4(), ssid = ssid_profile(), clients = clients_count(), lan = lan_profile() }, true)
 		-- 56b：周期 hello（30s）——hello 原来只在 ON_CONNECT 发一次，AC 重启后台账清空后
 		-- 收不到 hello 就无法触发自动认领（noauth 重认领依赖周期 hello），实锤后补
 		if os.time() - (last_hello or 0) >= 30 then
