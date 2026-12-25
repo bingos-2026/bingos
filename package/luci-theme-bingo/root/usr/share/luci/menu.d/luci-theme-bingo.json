@@ -45,6 +45,144 @@
       ]
     }
   },
+  "admin/bingo/dhcplist": {
+    "title": "DHCP列表",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "bingo/devices"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/online": {
+    "title": "在线用户",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "bingo/devices"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/wclients": {
+    "title": "无线用户",
+    "action": {
+      "type": "view",
+      "path": "bingo/devices"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/connections": {
+    "title": "活动连接",
+    "action": {
+      "type": "view",
+      "path": "bingo/connections"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/staticip": {
+    "title": "静态IP",
+    "action": {
+      "type": "view",
+      "path": "bingo/staticip"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/arptable": {
+    "title": "ARP表",
+    "action": {
+      "type": "view",
+      "path": "bingo/arptable"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/blacklist": {
+    "title": "黑名单",
+    "action": {
+      "type": "view",
+      "path": "bingo/blacklist"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/tailscale": {
+    "title": "Tailscale",
+    "action": {
+      "type": "view",
+      "path": "bingo/tailscale"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ]
+    }
+  },
+  "admin/bingo/pkg": {
+    "title": "Apps",
+    "order": 39,
+    "action": {
+      "type": "view",
+      "path": "bingo/pkg"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/sched": {
+    "title": "定时任务与开机自启",
+    "order": 40,
+    "action": {
+      "type": "view",
+      "path": "bingo/sched"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
   "admin/bingo/reboot": {
     "title": "重启",
     "order": 41,
@@ -111,6 +249,26 @@
       }
     }
   },
+  "admin/bingo/syscenter": {
+    "title": "系统中心",
+    "order": 36,
+    "action": {
+      "type": "view",
+      "path": "bingo/syscenter"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
   "admin/bingo/logs": {
     "title": "日志管理",
     "order": 37,
@@ -150,8 +308,68 @@
       ]
     }
   },
+  "admin/bingo/wizard": {
+    "title": "Setup Wizard",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "bingo/wizard"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/mode": {
+    "title": "工作模式",
+    "order": 2,
+    "action": {
+      "type": "view",
+      "path": "bingo/mode"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/internet": {
+    "title": "Internet",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "bingo/internet"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
   "admin/bingo/lan": {
-    "title": "网络",
+    "title": "LAN",
     "order": 4,
     "action": {
       "type": "view",
@@ -168,8 +386,27 @@
           }
         }
       }
+    }
+  },
+  "admin/bingo/ipv6": {
+    "title": "IPv6",
+    "order": 5,
+    "action": {
+      "type": "view",
+      "path": "bingo/ipv6"
     },
-    "title_en": null
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
   },
   "admin/bingo": {
     "title": "Bingo",
@@ -177,6 +414,66 @@
     "action": {
       "type": "firstchild",
       "recurse": false
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/iptv": {
+    "title": "IPTV",
+    "order": 6,
+    "action": {
+      "type": "view",
+      "path": "bingo/iptv"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/vpn": {
+    "title": "VPN",
+    "order": 7,
+    "action": {
+      "type": "view",
+      "path": "bingo/vpn"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/route": {
+    "title": "路由表",
+    "order": 8,
+    "action": {
+      "type": "view",
+      "path": "bingo/route"
     },
     "depends": {
       "acl": [
@@ -231,6 +528,26 @@
       }
     }
   },
+  "admin/bingo/parent": {
+    "title": "家长控制",
+    "order": 8,
+    "action": {
+      "type": "view",
+      "path": "bingo/parent"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
   "admin/bingo/acl": {
     "title": "无线黑白名单",
     "order": 15,
@@ -271,12 +588,152 @@
       }
     }
   },
+  "admin/bingo/advdmz": {
+    "title": "DMZ 主机",
+    "order": 16,
+    "action": {
+      "type": "view",
+      "path": "bingo/advdmz"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/advupnp": {
+    "title": "UPnP",
+    "order": 17,
+    "action": {
+      "type": "view",
+      "path": "bingo/advupnp"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/advddns": {
+    "title": "动态域名",
+    "order": 18,
+    "action": {
+      "type": "view",
+      "path": "bingo/advddns"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/advqos": {
+    "title": "设备限速",
+    "order": 19,
+    "action": {
+      "type": "view",
+      "path": "bingo/advqos"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/advpf": {
+    "title": "端口转发",
+    "order": 15,
+    "action": {
+      "type": "view",
+      "path": "bingo/advpf"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
   "admin/bingo/secmgmt": {
     "title": "管理安全",
     "order": 20,
     "action": {
       "type": "view",
       "path": "bingo/secmgmt"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/secdns": {
+    "title": "DNS 安全",
+    "order": 22,
+    "action": {
+      "type": "view",
+      "path": "bingo/secdns"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/secipmac": {
+    "title": "IP/MAC 过滤",
+    "order": 23,
+    "action": {
+      "type": "view",
+      "path": "bingo/secipmac"
     },
     "depends": {
       "acl": [
@@ -298,6 +755,108 @@
       "type": "view",
       "path": "bingo/secfw",
       "order": 24
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/securl": {
+    "title": "网址过滤",
+    "order": 24,
+    "action": {
+      "type": "view",
+      "path": "bingo/securl",
+      "order": 23
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/connlmt": {
+    "title": "连接数限制",
+    "order": 24,
+    "action": {
+      "type": "view",
+      "path": "bingo/connlmt",
+      "order": 24
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/accel": {
+    "title": "Flow offload",
+    "order": 42,
+    "action": {
+      "type": "view",
+      "path": "bingo/accel"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/nattype": {
+    "title": "NAT type",
+    "order": 21,
+    "action": {
+      "type": "view",
+      "path": "bingo/nattype"
+    },
+    "depends": {
+      "acl": [
+        "luci-theme-bingo"
+      ],
+      "uci": {
+        "luci": {
+          "main": {
+            "mediaurlbase": "/luci-static/bingo"
+          }
+        }
+      }
+    }
+  },
+  "admin/bingo/apm": {
+    "title": "AP 管理",
+    "order": 3,
+    "action": {
+      "type": "view",
+      "path": "bingo/apm"
     },
     "depends": {
       "acl": [

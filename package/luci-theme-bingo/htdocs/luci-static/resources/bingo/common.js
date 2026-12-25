@@ -18,7 +18,7 @@ const BUILD = 'Bingo_V0';
 /* 主题版本号 <产品线>-V<pkgver>-r<release>，产品线前缀随分支：Bingo_WR / Bingo_WAC / Bingo_WAP。
  * 随 PKG_RELEASE bump 同步改（luci.mk 空 Build/Compile 会覆盖 Makefile 注入，故源文件直写，
  * r100 用户定案 -V1.0.21-rXX 格式总览展示，分支前缀沿用该格式） */
-const THEME_VER = 'Bingo_WAP-V1.0.21-r164';
+const THEME_VER = 'Bingo_WAC-V1.0.21-r164';
 const ACTIVE = /\/bingo$/.test(L.env.media || '');
 
 const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section' ], expect: { values: {} } });
@@ -45,7 +45,6 @@ const callIfDump = rpc.declare({ object: 'network.interface', method: 'dump', ex
 /* 多WAN：wan（有线）与 wwan（无线中继）两个接口的状态分开查，任一失败都 resolveDefault 兜底 */
 const callWanStatus = rpc.declare({ object: 'network.interface.wan', method: 'status', expect: { '': {} } });
 const callWwanStatus = rpc.declare({ object: 'network.interface.wwan', method: 'status', expect: { '': {} } });
-const callWacStatus = rpc.declare({ object: 'wac-agent', method: 'status' });  // 58r：被管态全站配置锁判定
 const callBoard = rpc.declare({ object: 'system', method: 'board' });
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callServices = rpc.declare({ object: 'service', method: 'list', expect: { '': {} } });
@@ -120,28 +119,26 @@ const mt = t => { const m = MENUTITLES[String(t)]; return m ? (ZH ? m[0] : m[1])
  * view they open (`own`), which also covers native pages added in newer LuCI versions. */
 const GROUPS = [
 	{ id: 'home', icon: 'home', label: T('总览', 'Overview'), pages: [ 'admin/home' ] },
+	{ id: 'wizard', icon: 'wand', label: T('向导', 'Wizard'), pages: [ 'admin/bingo/wizard' ] },
 	{ id: 'devices', icon: 'devices', label: T('设备', 'Devices'),
-	/* 20261223 裁剪定案：去 DHCP 列表/在线用户/活动连接/静态 IP/ARP 表/黑名单/定时启动，只留有线接口/无线客户端 */
-	  pages: [ 'admin/bingo/wired', 'admin/bingo/wireless' ],
-	  more: [ ] },
+	/* 常用 6 页以 pill 直显，其余收进组内「更多」（20261217 r150 用户定案：子页超过六个后点更多才能看到） */
+	  pages: [ 'admin/bingo/wired', 'admin/bingo/wireless', 'admin/bingo/dhcplist', 'admin/bingo/online', 'admin/bingo/wclients', 'admin/bingo/connections' ],
+	  more: [ 'admin/bingo/staticip', 'admin/bingo/arptable', 'admin/bingo/blacklist', 'admin/bingo/sched' ] },
 	{ id: 'network', icon: 'globe', label: T('网络', 'Network'),
-	/* WAP 线 20261223 裁剪定案：lan 重写为「网络」页（IPv4/IPv6 双卡片，参考 WAC 互联网页）；
-	 * internet（AP 无 WAN）/iptv/vpn/ipv6（并入网络页卡片）/交换机/DNS/路由表删除，只留网络页+网络诊断 */
-	  pages: [ 'admin/bingo/lan' ],
-	  more: [ 'admin/bingo/diagnostics' ],
+	  pages: [ 'admin/bingo/mode', 'admin/bingo/internet', 'admin/bingo/lan', 'admin/bingo/ipv6', 'admin/bingo/iptv', 'admin/bingo/vpn' ],
+	  more: [ 'admin/network/switch', 'admin/bingo/route', 'admin/network/dns', 'admin/bingo/diagnostics' ],
 	  prefix: [ 'admin/network' ] },
-	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi',
-	/* 20261223 裁剪：中继/物联网/访客网络/WPS/家长控制整页删除 */
-	  pages: [ 'admin/bingo/wifi' ],
+	{ id: 'wifi', icon: 'wifi', label: 'Wi‑Fi', pages: [ 'admin/bingo/apm', 'admin/bingo/wifi', 'admin/bingo/parent' ],
 	  more: [ 'admin/bingo/acl', 'admin/bingo/spectrum' ] },
-	/* 高级组整个删除（20261223 用户定案）：指示灯移至系统组 time/backup 中间，其余功能及页面均去掉 */
+	{ id: 'advanced', icon: 'sliders', label: T('高级', 'Advanced'), pages: [ 'admin/bingo/advpf', 'admin/bingo/advdmz', 'admin/bingo/advupnp', 'admin/bingo/advddns', 'admin/bingo/advqos', 'admin/bingo/accel', 'admin/system/leds' ] },
 	{ id: 'security', icon: 'shield', label: T('安全', 'Security'),
-	/* 20261223 裁剪：NAT 类型/DNS 安全/IP/MAC 过滤/网址过滤/连接数限制删除；secmgmt 去 WAN 访问与 SSH 监听范围；secfw 改造为桥模式防火墙 */
-	  pages: [ 'admin/bingo/secmgmt', 'admin/bingo/secfw' ] },
-	/* 应用组整个删除（20261223 用户定案）：去掉整个应用导航菜单及下面所有功能及页面 */
+	  pages: [ 'admin/bingo/secmgmt', 'admin/bingo/nattype', 'admin/bingo/secdns', 'admin/bingo/secipmac', 'admin/bingo/securl', 'admin/bingo/connlmt', 'admin/bingo/secfw' ] },
+	{ id: 'apps', icon: 'grid', label: T('应用', 'Apps'), mob: false,
+	  pages: [ 'admin/bingo/pkg', 'admin/bingo/tailscale' ],
+	  prefix: [ 'admin/services', 'admin/vpn', 'admin/nas', 'admin/docker', 'admin/statistics' ] },
 	{ id: 'system', icon: 'gear', label: T('系统', 'System'), short: T('更多', 'More'),
-	/* 系统组：设备信息/外观/时间/指示灯（20261223 从高级组移入）/备份升级/重启/日志管理 */
-	  pages: [ 'admin/bingo/sysinfo', 'admin/system/system', 'admin/bingo/time', 'admin/system/leds', 'admin/bingo/backup', 'admin/bingo/reboot', 'admin/bingo/logs' ],
+	/* 系统组拆分为 6 独立页（20261217 第二轮定案）：设备信息/外观/时间/备份升级/重启/日志管理；指示灯移至高级组末位 */
+	  pages: [ 'admin/bingo/sysinfo', 'admin/system/system', 'admin/bingo/time', 'admin/bingo/backup', 'admin/bingo/reboot', 'admin/bingo/logs' ],
 	  more: [ ],
 	  prefix: [ 'admin/system', 'admin/status' ], own: true }
 ];
@@ -197,7 +194,7 @@ const LABELS = {
 	'admin/network/wireless': T('无线网络', 'Wireless'),
 	'admin/status/channel_analysis': T('信道分析', 'Channel analysis'),
 	'admin/bingo/internet': T('互联网', 'Internet'),
-	'admin/bingo/lan': T('网络', 'Network'),
+	'admin/bingo/lan': T('局域网', 'LAN'),
 	'admin/bingo/ipv6': T('IPv6', 'IPv6'),
 	
 	'admin/bingo/secmgmt': T('管理安全', 'Admin security'),
@@ -997,14 +994,11 @@ function ports(up) {
 	const base = n => String(n || '').split('.')[0];
 	const line = new Map();
 	const tag = (n, name) => (n = base(n)) && !line.has(n) && line.set(n, name);
-	/* AP 模式（mode=side）同样标注 WAN 物理口（20261223 用户定案：总览网口卡按 WAN~LAN1~LAN4 物理标识排序） */
-	if (up) { tag(up.port, 'WAN'); tag(up.device, 'WAN'); }
+	if (up && up.mode != 'side') { tag(up.port, 'WAN'); tag(up.device, 'WAN'); }
 	((up && up.more) || []).forEach(u => { tag(u.port, u.name); tag(u.device, u.name); });
 	const order = [ ...line.keys() ], rank = n => { const k = order.indexOf(n); return k < 0 ? order.length : k };
 	return L.resolveDefault(callDevices(), {}).then(devs => {
 		const ds = Object.values(devs || {});
-		/* 物理面板序（20261223 用户定案，总览+有线接口统一）：lanN 编号降序在前、wan 殿后（LAN3-LAN2-LAN1-WAN） */
-		const po = n => /^wan$/i.test(n) ? 0 : -parseInt(String(n).replace(/^lan/i, ''), 10);
 		/* wan 物理口兜底标注（r106）：上行探测没标到、又没入桥（master 空）时固定显示 WAN，
 		 * 否则它会掉进 LAN 编号循环显示成 LAN 3（20261209 用户报障：本机 LAN1/LAN2 + WAN） */
 		ds.forEach(d => { if (d.name == 'wan' && !line.has('wan') && !d.master) line.set('wan', 'WAN'); });
@@ -1013,7 +1007,7 @@ function ports(up) {
 		 * 就是 lanN（switch port）与 wan（gmac1），只收 devtype=dsa 与 lanN/wan 命名，其余排除。 */
 		return ds.filter(d => (d.devtype == 'dsa' || /^(lan\d+|wan)$/.test(d.name)) && !d.wireless && d.name.indexOf('.') < 0)
 			.map(d => ({ name: d.name, line: line.get(d.name), up: !!(d.link || {}).carrier, speed: +(d.link || {}).speed || 0 }))
-			.sort((a, b) => (po(a.name) - po(b.name)) || a.name.localeCompare(b.name, 'en', { numeric: true }));
+			.sort((a, b) => (rank(a.name) - rank(b.name)) || a.name.localeCompare(b.name, 'en', { numeric: true }));
 	});
 }
 
@@ -1203,30 +1197,6 @@ return baseclass.extend({
 	/* 主题资源版本（icons.svg?v=xxx 三处同步的 ver），供 home 主题版本行展示 */
 	SPRITE: SPRITE,
 	THEME_VER: THEME_VER,
-	/* 58r：被 AC 托管时全站配置锁——ubus wac-agent status.managed=true 时禁用页面全部保存/应用按钮
-	 * 并显示托管横幅；配置唯一来源=WAC 下发，本地修改会在同步时被覆盖。配置页 render 里调 td.managedLock() */
-	managedLock: function() {
-		L.resolveDefault(callWacStatus(), null).then(function(s) {
-			if (!s || !s.managed) return;
-			var tries = 0;
-			var t = setInterval(function() {
-				var page = document.querySelector('.bingo-page') || document.querySelector('#maincontent .container');
-				if (!page && ++tries < 20) return;  /* 等 render 落 DOM（200ms×20=4s 上限） */
-				clearInterval(t);
-				if (!page) page = document.body;
-				if (page.querySelector('.managed-lock-banner')) return;  /* 幂等 */
-				var lock = document.createElement('div');
-				lock.className = 'alert-message warning managed-lock-banner';
-				lock.style.margin = '10px 0';
-				lock.innerHTML = '<h4>' + T('本设备已由 AC 统一管理', 'Managed by AC') + '</h4>' +
-					T('所有配置由 AC 下发，本地修改已锁定；请到 AC 的「AP 管理」页修改。', 'All settings are pushed from the AC. Local editing is locked — use the AC AP management page.');
-				page.insertBefore(lock, page.firstChild);
-				document.querySelectorAll('button, input[type=button], input[type=submit], select, input[type=text], input[type=password]').forEach(function(el) {
-					if (el.closest('nav') || el.closest('.alert-message')) return;
-					if (el.tagName === 'BUTTON' || el.type === 'button' || el.type === 'submit') el.disabled = true;
-				});
-			}, 200);
-		});
-	},
+	/* 主题打包版本 Bingo_V<yyyyMMddHHMM>（打包脚本注入） */
 	BUILD: BUILD
 });
