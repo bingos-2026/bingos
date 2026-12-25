@@ -878,6 +878,38 @@ local methods = {
 			conn:reply(req, { code = "ok", sn = sn, name = name })
 		end, { sn = "required", name = "required" },
 	},
+	-- 58q10：模板即时同步——Wi-Fi 页保存成功后 UI 主动调用；立即重算 profile，
+	-- 与缓存 hash 不同（或 force）则对全部非 self 在线 AP desired_set+send_async config，
+	-- 绕过 selfheal 的 300s 周期/600s 防抖（保存后等 15 分钟被用户当成"没有同步"，实锤）
+	sync = {
+		function(req, msg)
+			-- 58q10 关键：uci.cursor 有进程内缓存，外部（LuCI/uci CLI）commit 不感知——
+			-- 不重建 cursor 就永远下发启动时快照（E2E 实锤：改 SSID 后仍下发旧名）
+			cursor = uci.cursor()
+			local out = {}
+			local okp, prof = pcall(wifi_profile)
+			if not okp or type(prof) ~= "table" then
+				conn:reply(req, { code = "profile_error", note = tostring(prof) })
+				return
+			end
+			local changed = prof.desired_hash ~= profile_hash_cached()
+			if not changed and msg and msg.force ~= "1" then
+				conn:reply(req, { code = "unchanged", hash = prof.desired_hash, note = "profile hash matches cached; nothing to push" })
+				return
+			end
+			profile_hash_set(prof.desired_hash)
+			local now = os.time()
+			for sn, a in pairs(aps) do
+				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW and not a.self then
+					desired_set(sn, prof)
+					send_async(sn, "config", prof)
+					out[#out+1] = { sn = sn, action = "accepted" }
+				end
+			end
+			log("manual sync: profile " .. prof.desired_hash:sub(1, 8) .. " -> " .. #out .. " ap(s)")
+			conn:reply(req, { code = "ok", pushed = out, changed = changed and 1 or 0 })
+		end, { force = "string" },
+	},
 	send_all = {
 		function(req, msg)
 			local now = os.time()
