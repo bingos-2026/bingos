@@ -431,10 +431,25 @@ local function apply_config(cfg)
 	shell("cp /etc/config/wireless " .. backup)
 
 	-- 合并：cfg.wlan ~= nil 才重建受管 wlan（58j/r10：纯射频调整不动 wlan——删除与重建同门管控）
+	-- 58q13：wipe 全部非 fallback 口（出厂遗留+旧受管+STA/WDS 客户端口），出厂主口
+	-- 原位复用为受管主人口（改 SSID 不换 section 名、不新增接口），访客/物联网按
+	-- profile 顺序追加为每 band 第 2/3 口（mtwifi 槽位 ra1/rax1、ra2/rax2）
 	if cfg.wlan ~= nil then
+	local main_by_band = {}
 	cursor:foreach("wireless", "wifi-iface", function(s)
-		if s.managed == "1" and s.factory ~= "1" and not s.fallback then cursor:delete("wireless", s[".name"]) end
+		if (s.mode or "ap") == "ap" and not s.fallback then
+			local b = radio_band(s.device or "")
+			if b and not main_by_band[b] then main_by_band[b] = s[".name"] end
+		end
 	end)
+	local removed = 0
+	cursor:foreach("wireless", "wifi-iface", function(s)
+		if not s.fallback then
+			cursor:delete("wireless", s[".name"])
+			removed = removed + 1
+		end
+	end)
+	if removed > 0 then log("apply_config: wiped " .. removed .. " iface(s) (factory+managed+sta, fallback kept)") end
 	end
 	local dev_by_band = {}
 	cursor:foreach("wireless", "wifi-device", function(s)
@@ -459,7 +474,9 @@ local function apply_config(cfg)
 	for i, w in ipairs(cfg.wlan or {}) do
 		local dev = dev_by_band[w.band or w.radio or ""]
 		if dev then
-			local name = "wac_w" .. tostring(i)
+			-- 58q13：main 原位复用出厂主口；guest/iot 新建追加（uci 顺序=建口顺序 →
+			-- mtwifi 槽位 main=ra0/rax0、guest=ra1/rax1、iot=ra2/rax2）
+			local name = (w.role == "main" and main_by_band[w.band or w.radio or ""]) or ("wac_" .. tostring(w.role or "main") .. tostring(i))
 			cursor:delete("wireless", name)
 			cursor:set("wireless", name, "wifi-iface")
 			cursor:set("wireless", name, "device", dev)

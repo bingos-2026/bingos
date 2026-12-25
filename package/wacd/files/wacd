@@ -472,15 +472,27 @@ local function wifi_profile()
 		}
 	end)
 	prof.wlan = {}
+	-- 58q13：三类 SSID 全量下发（main+guest+iot），按 band 内角色排序——agent 端按此顺序
+	-- 建口，mtwifi BSS 槽位自然对齐：主人=ra0/rax0、访客=ra1/rax1、物联网=ra2/rax2
+	local collected = {}
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if s.mode ~= "ap" then return end
 		local g = s[".name"]:match("^wifi_guest") and "guest" or (s[".name"]:match("_iot$") and "iot" or "main")
-		if g ~= "main" then return end  -- 主人网络契约：guest/iot 走 sections 全量透传
-		prof.wlan[#prof.wlan+1] = {
-			band = (cursor:get("wireless", s.device, "band")), ssid = s.ssid,
+		collected[#collected+1] = {
+			role = g, band = (cursor:get("wireless", s.device, "band")), ssid = s.ssid,
 			encryption = s.encryption, key = s.key, hidden = s.hidden,
 		}
 	end)
+	local role_rank = { main = 0, guest = 1, iot = 2 }
+	table.sort(collected, function(a, b)
+		local ba, bb = a.band or "", b.band or ""
+		if ba ~= bb then return ba < bb end
+		return (role_rank[a.role] or 9) < (role_rank[b.role] or 9)
+	end)
+	for _, w in ipairs(collected) do
+		w.order = nil
+		prof.wlan[#prof.wlan+1] = w
+	end
 	local raw = cjson.encode(prof)
 	prof.desired_hash = sha256(raw)
 	return prof
