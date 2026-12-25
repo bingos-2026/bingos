@@ -398,9 +398,6 @@ return view.extend({
 							);
 							};
 
-		/* 58r：被管态全站配置锁 */
-		td.managedLock();
-
 		return E('div', { 'class': 'td-spec' }, [
 			E('div', { 'class': 'td-head' }, [
 				E('h1', {}, [T('频谱分析', 'Channel Analysis')]),

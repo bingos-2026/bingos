@@ -20,8 +20,6 @@ const callBoard = rpc.declare({ object: 'system', method: 'board', expect: { '':
 
 return view.extend({
 	load() {
-		/* 58r：被管态全站配置锁 */
-		td.managedLock();
 		return Promise.all([
 			L.resolveDefault(callInfo(), {}),
 			L.resolveDefault(callBoard(), {}),
