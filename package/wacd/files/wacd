@@ -120,10 +120,28 @@ local function touch_hb()
 	if f then f:write(string.format("%d\n", os.time())); f:close(); os.rename(tmp, HB_PATH) end
 end
 
-local client = mosq.new("wacd-" .. tostring(os.time()))
-client:will_set(base_t .. "/wacd/lwt", cjson.encode({ state = "offline", ts = os.time() }), 1, true)
+-- 58r：连接对象可重建——重连失败 3 次或 offline 超 300s 时全量重置（新 client+will_set+login_set，
+-- ON_CONNECT 重发 SUBSCRIBE（r37 重订阅坑），不再复用半开/状态卡死的旧句柄）
+local pub -- 前向声明：ON_CONNECT 回调体内引用（实体在 client 之后定义）
+local function mqtt_new_client()
+	local c = mosq.new("wacd-" .. tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999)))
+	c:will_set(base_t .. "/wacd/lwt", cjson.encode({ state = "offline", ts = os.time() }), 1, true)
+	c.ON_CONNECT = function(success)
+		connected = true
+		last_sub_ts = 0 -- 令 tick 立即补一次幂等订阅（54b：broker 重启后重连订阅态丢失实锤）
+		log("mqtt connected to " .. tostring(broker_host) .. " success=" .. tostring(success))
+		for _, suf in ipairs({ "hello", "status", "event", "result" }) do
+			pcall(function() c:subscribe(base_t .. "/+/" .. suf, 0) end)
+		end
+		pub(base_t .. "/wacd/status", { state = "online", proto_ver = PROTO_VER, ts = os.time() }, true)
+	end
+	c.ON_DISCONNECT = function() connected = false end
+	return c
+end
 
-local function pub(topic, tbl, retain)
+local client = mqtt_new_client()
+
+pub = function(topic, tbl, retain)
 	client:publish(topic, cjson.encode(tbl), 1, retain or false)
 end
 
@@ -131,8 +149,9 @@ end
 -- 前向声明（Lua local 位置红线：实体在 cred_issue/send_async 定义之后以赋值形式落位）
 local auto_adopt
 local adopt_auto = {}   -- sn -> 尝试次数（防重+限次）
+local on_message -- 58r：消息回调实体（重建连接对象时重新挂接）
 
-client.ON_MESSAGE = function(mid, topic, payload)
+on_message = function(mid, topic, payload)
 	local sn = topic:match("^" .. base_t:gsub("%.", "%%.") .. "/([^/]+)/")
 	if not sn or sn == "wacd" or not payload or payload == "" then return end
 	local ok, msg = pcall(cjson.decode, payload)
@@ -190,16 +209,7 @@ client.ON_MESSAGE = function(mid, topic, payload)
 	end
 end
 
-client.ON_CONNECT = function(success)
-	connected = true
-	last_sub_ts = 0 -- 令 tick 立即补一次幂等订阅（54b：broker 重启后重连订阅态丢失实锤）
-	log("mqtt connected to " .. tostring(broker_host) .. " success=" .. tostring(success))
-	for _, suf in ipairs({ "hello", "status", "event", "result" }) do
-		client:subscribe(base_t .. "/+/" .. suf, 0)
-	end
-	pub(base_t .. "/wacd/status", { state = "online", proto_ver = PROTO_VER, ts = os.time() }, true)
-end
-client.ON_DISCONNECT = function() connected = false end
+client.ON_MESSAGE = on_message
 
 -- ====== UDP 发现服务端（§6.1②）：周期广播签名探针到 255.255.255.255:13581 ======
 -- agent 嗅探校验 HMAC-SHA256(nonce:ts, secret) 后取探针源 IP 当 broker（单向，无回包）
@@ -394,6 +404,16 @@ local function connect_mqtt()
 		client:connect(broker_host, 1883, 60)
 	end)
 end
+
+-- 58r：全量重建连接对象（重连失败 3 次/offline 超 300s 兜底）——新 client+will_set，
+-- ON_CONNECT 重发 SUBSCRIBE（r37 重订阅坑），ON_MESSAGE 重新挂接
+local function rebuild_mqtt()
+	log("mqtt rebuild client (full reset)")
+	pcall(function() client:disconnect() end)
+	client = mqtt_new_client()
+	client.ON_MESSAGE = on_message
+	connect_mqtt()
+end
 connect_mqtt()
 
 -- ====== 主循环节拍器：无条件驱动 mqtt loop（M2a 坑 8）+ 30s 心跳原子写 ======
@@ -510,6 +530,10 @@ end
 
 local tick
 local drain_queue -- 前向声明：依赖 send_async（定义在后），赋值在 send_async 之后（52a）
+-- 58r：重连自愈状态（offline 以来时间/上次重连尝试/失败计数）
+local recon_fails = 0
+local last_conn_try = 0
+local offline_since = 0
 tick = function()
 	-- 54b：loop 返回值检查（pcall 吞错实锤——broker 重启后 socket 死但 connected 恒 true）
 	local lok, lret = pcall(function() return client:loop(50) end)
@@ -574,11 +598,32 @@ tick = function()
 			pcall(drain_queue, sn)
 		end
 	end
-	if not connected and now % 5 == 0 then connect_mqtt() end
-	uloop.timer(tick, 100)
+	-- 58r：重连自愈——offline 每 5s 重试；连续 3 次失败或 offline 超 300s 全量重建连接对象
+	-- （挂死实锤：forcing reconnect 后 offline 挂 12min 不自愈，restart 即愈）
+	if not connected then
+		if offline_since == 0 then offline_since = now end
+		if now - last_conn_try >= 5 then
+			last_conn_try = now
+			if recon_fails >= 3 or now - offline_since >= 300 then
+				log("mqtt offline " .. (now - offline_since) .. "s fails=" .. recon_fails .. " -> rebuild client")
+				recon_fails = 0
+				offline_since = now
+				pcall(rebuild_mqtt)
+			else
+				recon_fails = recon_fails + 1
+				pcall(connect_mqtt)
+			end
+		end
+	else
+		recon_fails = 0
+		offline_since = 0
+	end
+	-- 58r：tick 链 timer 必须强引用——裸返回值被 GC 收割即主循环静默断链
+	--（2026-12-25 挂死取证：心跳停在 forcing reconnect 前 2min、进程在 epoll 空转）
+	timer_refs["tick"] = uloop.timer(tick, 100)
 end
 touch_hb()
-uloop.timer(tick, 100)
+timer_refs["tick"] = uloop.timer(tick, 100)
 
 -- 期望 hash 台账（AC 侧唯一事实源）：/etc/wac/expected.json {"<sn>": "<hash>"}
 -- 由管理面（claim/config 下发后）写入；check/aps 据此判漂移。
