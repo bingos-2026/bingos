@@ -51,6 +51,15 @@ local timer_refs = {}
 
 -- uci 配置读取（须在引用 base_t/broker_host 的辅助函数之前）
 local cursor = uci.cursor()
+-- 58q9：AP 名称别名（uci wacd alias 段持久化，优先于 agent 上报名；wacd 重启不丢）
+-- section 名不得含 MAC 冒号 → alias_<SN/MAC 中非字母数字下划线全部替换为 _>
+local aliases = {}
+cursor:foreach("wacd", "alias", function(s)
+	if s.sn and s.name then aliases[s.sn] = s.name end
+end)
+local function ap_name(sn, fallback)
+	return aliases[sn] or fallback
+end
 if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
 	os.exit(0)
@@ -698,7 +707,7 @@ local function self_ap(now)
 	local up = tonumber((readf("/proc/uptime") or "0"):match("^%d+")) or 0
 	return {
 		sn = (mac ~= "" and mac or "LOCAL"), self = 1, online = 1,
-		uptime = math.floor(up), name = hn, model = "WR3000K_V2",
+		uptime = math.floor(up), name = ap_name(mac ~= "" and mac or "LOCAL", hn), model = "WR3000K_V2",
 		ip = ip, mac = mac, ssid = ssid, clients = clients,
 		online_ts = now, drift = "clean",
 	}
@@ -741,7 +750,7 @@ local methods = {
 					expected_hash = expected(sn),
 					drift = drift_of(a, sn),
 					-- 58c：AP 列表画像（名称/型号/IP/MAC/SSID 分组/用户数/上线时间）
-					name = a.name, model = a.model, ip = a.ip, mac = a.mac,
+					name = ap_name(sn, a.name), model = a.model, ip = a.ip, mac = a.mac,
 					ssid = a.ssid, clients = a.clients, online_ts = a.online_ts,
 					lan = a.lan, rf = a.rf,
 				}
@@ -844,6 +853,31 @@ local methods = {
 		end, { sn = "required", payload = "string" },
 	},
 	-- 批量下发：对全部在线 AP 串行 send（每台 6s 窗），回 per-sn result
+	-- 58q9：AP 改名——别名写 uci（wacd alias 段）并即时生效；agent 上报名不覆盖别名
+	rename = {
+		function(req, msg)
+			local sn = tostring(msg.sn or "")
+			local name = tostring(msg.name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			if sn == "" or name == "" then
+				conn:reply(req, { code = "bad_arg", note = "sn and name required" })
+				return
+			end
+			if #name > 64 then
+				conn:reply(req, { code = "too_long", note = "name <= 64 chars" })
+				return
+			end
+			local sec = "alias_" .. sn:gsub("[^%w_]", "_")
+			cursor:set("wacd", sec, "alias")
+			cursor:set("wacd", sec, "sn", sn)
+			cursor:set("wacd", sec, "name", name)
+			cursor:save("wacd")
+			cursor:commit("wacd")
+			aliases[sn] = name
+			if aps[sn] then aps[sn].alias = name end
+			log("rename " .. sn .. " -> " .. name)
+			conn:reply(req, { code = "ok", sn = sn, name = name })
+		end, { sn = "required", name = "required" },
+	},
 	send_all = {
 		function(req, msg)
 			local now = os.time()
