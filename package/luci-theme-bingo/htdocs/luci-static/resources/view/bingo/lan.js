@@ -3,211 +3,322 @@
 'require ui';
 'require uci';
 'require rpc';
+'require fs';
 'require bingo.common as td';
 
-/* 局域网：内网（LAN）配置页 —— 网络 → 局域网（互联网右侧）。
- * 设备地址/子网掩码写 network.lan；DHCP 开关/地址池/租约/DNS 写 dhcp.lan。
+/* 网络：AP 管理地址配置页 —— 网络 → 网络（WAP 线 20261223 定案：参考 WAC 互联网页结构改造）。
+ * IPv4 / IPv6 两张卡片，方式默认自动获取（DHCP），支持手动指定（Static）。
+ * AP 模式语义：本页配置的是 AP 自身管理地址（LAN 口），AP 不做 DHCP server、无 WAN。
  * 应用走 LuCI 原生 uci 模块管道：uci.set/unset → save → apply(120, false)。
  * 设计原则：能不动的不动——字段留空即保持原值。 */
 
 const T = td.T, esc = td.esc;
 
-function ip2int(s) {
-	const m = String(s || '').trim().match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-	if (!m) return null;
-	const v = (+m[1] << 24 | +m[2] << 16 | +m[3] << 8 | +m[4]) >>> 0;
-	/* 各段 <=255 才算合法 */
-	return (+m[1] < 256 && +m[2] < 256 && +m[3] < 256 && +m[4] < 256) ? v : null;
-}
-function int2ip(v) {
-	return [ (v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255 ].join('.');
-}
-function maskPrefix(mask) {
-	const v = ip2int(mask);
-	if (v == null) return null;
-	let p = 0, x = v;
-	while (x & 0x80000000) { p++; x = (x << 1) >>> 0; }
-	/* 掩码必须连续（如 255.255.255.0），全 1 后不许再出现 0 */
-	return (x === 0) ? p : null;
-}
-/* dnsmasq 的 leasetime 可能是秒数或 '12h'/'30m' 字符串，归一成小时（浮点，便于回显） */
-function leaseHours(v, fallback) {
-	if (v == null || v === '') return fallback;
-	if (typeof v == 'number') return v / 3600;
-	const m = String(v).match(/^(\d+)([smh]?)$/);
-	if (!m) return fallback;
-	const n = +m[1];
-	return n * ({ s: 1, m: 60, h: 3600, '': 1 }[m[2]]) / 3600;
-}
+const callLanStatus = rpc.declare({
+	object: 'network.interface.lan', method: 'status', expect: { '': {} }
+});
+/* 与 WAC 连接状态（wac-agent ubus 状态）：mqtt/broker/sn */
+const callAgent = rpc.declare({
+	object: 'wac-agent', method: 'status', expect: { '': {} }
+});
 
 return view.extend({
 	load() {
-		return L.resolveDefault(uci.load(['network', 'dhcp']), null).then(() => ({
-			lan: uci.get('network', 'lan') || {},
-			dhcp: uci.get('dhcp', 'lan') || {}
-		}));
+		/* 58r：被管态全站配置锁 */
+		td.managedLock();
+
+		return L.resolveDefault(uci.load(['network']), null).then(() =>
+			L.resolveDefault(callLanStatus(), {}).then(st =>
+				L.resolveDefault(callAgent(), {}).then(ag => ({
+					lan: uci.get('network', 'lan') || {},
+					status: st || {},
+					agent: ag || {}
+				}))));
 	},
 
 	render(data) {
-		const lan = data.lan, dhcp = data.dhcp;
-		const ip = lan.ipaddr || '192.168.1.1';
-		const mask = lan.netmask || '255.255.255.0';
+		const lan = data.lan, st = data.status, ag = data.agent;
+		const oldProto = (lan.proto == 'dhcp') ? 'dhcp' : 'static';
+		/* 当前生效地址：优先 netifd 状态（自动获取回显真实地址），回退 uci 配置 */
+		const curV4 = (st['ipv4-address'] || [])[0] || lan.ipaddr || '192.168.1.109';
+		const cfgMask = lan.netmask || '255.255.255.0';
+		const curV6 = (st['ipv6-address'] || []).find(a => !/^(fe80|fdd).*/.test(a || '')) || lan.ip6addr || '';
 
-		/* ---- 设备地址 / 子网掩码（network.lan） ---- */
-		const ipIn = E('input', { id: 'lan-ip', 'class': 'net-i', type: 'text', value: ip });
-		const maskIn = E('input', { id: 'lan-mask', 'class': 'net-i', type: 'text', value: mask });
+		const fld = (id, label, value, type) =>
+			E('div', { 'class': 'net-f' }, [
+				E('label', { 'for': id }, [label]),
+				E('input', { id: id, 'class': 'net-i', type: type || 'text', value: value || '' })
+			]);
 
-		/* ---- DHCP 开关（dhcp.lan.ignore）：开关样式按钮 ---- */
-		const dhOn = !(dhcp.ignore == '1');
-		const dhSw = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'lan-dhcp', 'aria-checked': dhOn ? 'true' : 'false' });
-		if (dhOn) dhSw.classList.add('on');
+		/* ---- 卡片 0：与 WAC 连接状态（只读） ---- */
+		const mqttOk = (ag.mqtt == 'online');
+		const pill = E('span', { 'class': 'td-pill' + (mqttOk ? ' ok' : ' off') }, [mqttOk ? T('已连接', 'Connected') : T('未连接', 'Disconnected')]);
+		const agRow = (t, v) => E('div', { 'class': 'net-f' }, [E('label', {}, [t]), E('span', { 'class': 'td-v6-val' }, [v || '—'])]);
+		/* AC 地址（20261223 用户定案）：已连接=只读；未连接=可编辑输入框，保存后写 wac-agent.main.broker_host 并重启 agent */
+		let acAddr;
+		if (mqttOk) {
+			acAddr = agRow(T('AC 地址', 'AC address'), ag.broker);
+		} else {
+			acAddr = E('div', { 'class': 'net-f' }, [
+				E('label', { 'for': 'net-ac-addr' }, [T('AC 地址', 'AC address')]),
+				E('input', { id: 'net-ac-addr', 'class': 'net-i', type: 'text',
+					value: ag.broker || uci.get('wac-agent', 'main', 'broker_host') || '',
+					placeholder: T('如 192.168.1.1', 'e.g. 192.168.1.1') })
+			]);
+		}
+		const cardWac = E('section', { 'class': 'td-card td-sect' }, [
+			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('与 WAC 连接', 'WAC connection')])]),
+			agRow(T('连接状态', 'Status'), pill),
+			acAddr,
+			agRow(T('设备序列号', 'Device SN'), ag.sn || (L.env && L.env.hostname))
+		]);
 
-		/* ---- 地址池：dhcp.start 是相对子网基址的偏移，页面按真实 IP 展示/录入 ---- */
-		const base = (ip2int(ip) & (maskPrefix(mask) != null ? (maskPrefix(mask) == 0 ? 0 : (0xFFFFFFFF << (32 - maskPrefix(mask))) >>> 0) : 0xFFFFFF00)) >>> 0;
-		const st = parseInt(dhcp.start, 10);
-		const lim = parseInt(dhcp.limit, 10);
-		const startIp = (isNaN(st)) ? null : int2ip((base + st) >>> 0);
-		const endIp = (!isNaN(st) && !isNaN(lim)) ? int2ip((base + st + lim - 1) >>> 0) : null;
+		/* ---- IPv4 卡片 ---- */
+		const proto = E('select', { id: 'net4-proto', 'class': 'net-i' }, [
+			E('option', { value: 'dhcp' }, [T('自动获取（DHCP）', 'Automatic (DHCP)')]),
+			E('option', { value: 'static' }, [T('手动指定（Static）', 'Manual (Static IP)')])
+		]);
+		proto.value = oldProto;
 
-		const startIn = E('input', { id: 'lan-start', 'class': 'net-i', type: 'text', value: startIp || '', placeholder: T('如 192.168.1.100', 'e.g. 192.168.1.100') });
-		const endIn = E('input', { id: 'lan-end', 'class': 'net-i', type: 'text', value: endIp || '', placeholder: T('如 192.168.1.249', 'e.g. 192.168.1.249') });
-		const leaseIn = E('input', { id: 'lan-lease', 'class': 'net-i', type: 'text', value: String(Math.round(leaseHours(dhcp.leasetime, 12) * 10) / 10), placeholder: '12' });
+		const st4 = E('div', { 'class': 'net-grp' }, [
+			fld('net4-ip', T('IP 地址', 'IPv4 address'), (oldProto == 'static' ? lan.ipaddr : curV4)),
+			fld('net4-mask', T('子网掩码', 'Subnet mask'), cfgMask),
+			fld('net4-gw', T('网关', 'Gateway'), lan.gateway)
+		]);
 
-		/* ---- 主/次 DNS（dhcp.lan 的 option 6，下发给内网客户端） ---- */
-		const opts = Array.isArray(dhcp.dhcp_option) ? dhcp.dhcp_option : (dhcp.dhcp_option ? [ dhcp.dhcp_option ] : []);
-		let curDns = [];
-		for (const o of opts)
-			if (String(o).replace(/\s+/g, '').indexOf('6,') == 0)
-				curDns = curDns.concat(String(o).replace(/\s+/g, '').slice(2).split(','));
-		/* ---- DNS：自动（沿用 WAN 口 DNS）/手动指定。自动=下发的 option 6 不存在，
-		 * dnsmasq 会把 WAN 侧 DNS 同步给内网客户端；手动=写 dhcp_option 的 6 项 ---- */
-		const dnsMode = E('select', { id: 'lan-dns-mode', 'class': 'net-i' }, [
-			E('option', { value: 'auto' }, [T('自动（使用 WAN 口 DNS）', 'Auto (use WAN DNS)')]),
-			E('option', { value: 'manual' }, [T('手动指定', 'Manual')])
+		/* DNS：自动（网关下发）/手动主次 */
+		const curDns = Array.isArray(lan.dns) ? lan.dns : (lan.dns ? [ lan.dns ] : []);
+		const dnsMode = E('select', { id: 'net4-dns-mode', 'class': 'net-i' }, [
+			E('option', { value: 'auto' }, [T('自动获取 DNS 服务器', 'Automatic (from gateway)')]),
+			E('option', { value: 'manual' }, [T('手动指定 DNS 服务器', 'Manual')])
 		]);
 		dnsMode.value = curDns.length ? 'manual' : 'auto';
-		const dns1 = E('input', { id: 'lan-dns1', 'class': 'net-i', type: 'text', value: curDns[0] || '', placeholder: T('如 223.5.5.5', 'e.g. 223.5.5.5') });
-		const dns2 = E('input', { id: 'lan-dns2', 'class': 'net-i', type: 'text', value: curDns[1] || '', placeholder: T('如 114.114.114.114', 'e.g. 114.114.114.114') });
 
-		const pool = E('div', { 'class': 'net-grp' }, [
-			fldWrap('lan-start', T('开始地址', 'Start address'), startIn),
-			fldWrap('lan-end', T('结束地址', 'End address'), endIn),
-			fldWrap('lan-lease', T('租约时间（小时）', 'Lease time (hours)'), leaseIn),
-			fldWrap('lan-dns-mode', T('DNS 服务器', 'DNS servers'), dnsMode),
-			fldWrap('lan-dns1', T('主 DNS 服务器', 'Primary DNS'), dns1),
-			fldWrap('lan-dns2', T('次 DNS 服务器', 'Secondary DNS'), dns2)
+		const dnsManual = E('div', { 'class': 'net-grp' }, [
+			fld('net4-dns1', T('主 DNS 服务器', 'Primary DNS'), curDns[0]),
+			fld('net4-dns2', T('次 DNS 服务器', 'Secondary DNS'), curDns[1])
+		]);
+		const dnsRow = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net4-dns-mode' }, [T('DNS 服务器', 'DNS servers')]), dnsMode]);
+
+		const sync4 = () => {
+			const p = proto.value;
+			st4.style.display = (p == 'static') ? '' : 'none';
+			dnsRow.style.display = (p == 'static') ? 'none' : '';
+			dnsManual.style.display = (p == 'static' || dnsMode.value == 'manual') ? '' : 'none';
+		};
+		proto.addEventListener('change', sync4);
+		dnsMode.addEventListener('change', sync4);
+		sync4();
+
+		/* ---- IPv6 卡片（20261223 用户定案：默认关闭，支持关闭/自动获取/手动指定） ---- */
+		const proto6 = E('select', { id: 'net6-proto', 'class': 'net-i' }, [
+			E('option', { value: 'off' }, [T('关闭（默认）', 'Disabled (default)')]),
+			E('option', { value: 'auto' }, [T('自动获取', 'Automatic')]),
+			E('option', { value: 'static' }, [T('手动指定（Static）', 'Manual (Static)')])
+		]);
+		proto6.value = (lan.ipv6 == '0') ? 'off'
+			: (oldProto == 'static' && lan.ip6addr) ? 'static'
+			: (lan.ipv6 == '1' || lan.ip6assign) ? 'auto'
+			: 'off'; /* 未明确配置一律默认关闭（20261223 用户定案） */
+
+		/* ---- 高级项（IPv4 卡片尾部）：VLAN / MTU / MAC 克隆（语义与 WAC 互联网页一致，落 lan 接口） ---- */
+		const vlanSec = uci.sections('network', 'device').find(s => /^lan\.\d+$/.test(s.name || '')) || null;
+		const vlanSid = vlanSec ? vlanSec['.name'] : null;
+		const curVid = vlanSec ? String(vlanSec.vid || '') : '';
+		const vlanSw = E('button', { 'class': 'td-switch', 'type': 'button', 'role': 'switch', 'id': 'net-vlan-sw', 'aria-checked': curVid ? 'true' : 'false' });
+		if (curVid) vlanSw.classList.add('on');
+		const vlanIn = E('input', { id: 'net-vlan-id', 'class': 'net-i', type: 'text', value: curVid, placeholder: T('如 100（1–4094）', 'e.g. 100 (1–4094)') });
+		const vlanGrp = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-vlan-id' }, [T('VLAN ID', 'VLAN ID')]), vlanIn]);
+		const syncVlan = () => {
+			const on = vlanSw.classList.contains('on');
+			vlanGrp.style.display = on ? '' : 'none';
+			vlanSw.setAttribute('aria-checked', on ? 'true' : 'false');
+		};
+		vlanSw.addEventListener('click', () => { vlanSw.classList.toggle('on'); syncVlan(); });
+		syncVlan();
+
+		const mtu = fld('net-mtu', T('MTU（字节）', 'MTU (bytes)'), lan.mtu || '1500');
+		/* MAC 克隆：值=network.lan.macaddr（已克隆），占位=br-lan 当前 MAC（还原后恢复） */
+		const hwMac = (st['device'] && st['device'].macaddr) ? st['device'].macaddr.join(':').toUpperCase() : '';
+		const mac = E('input', { id: 'net-mac', 'class': 'net-i', type: 'text',
+			value: (lan.macaddr || '').toUpperCase(), placeholder: hwMac || 'AA:BB:CC:DD:EE:FF', autocomplete: 'off' });
+		const macRow = E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-mac' }, [T('MAC 地址克隆', 'MAC address clone')]), mac]);
+
+		/* 手动指定：ip6addr 形如 '2001:db8::10/64'；地址与前缀拆开录入 */
+		const cur6addr = String(lan.ip6addr || curV6 || '').split('/')[0];
+		const cur6plen = (String(lan.ip6addr || '').split('/')[1]) || '64';
+		const st6 = E('div', { 'class': 'net-grp' }, [
+			fld('net6-addr', T('IPv6 地址', 'IPv6 address'), cur6addr),
+			fld('net6-plen', T('前缀长度', 'Prefix length'), cur6plen),
+			fld('net6-gw', T('IPv6 网关', 'IPv6 gateway'), lan.ip6gw)
 		]);
 
-		const sync = () => {
-			const on = dhSw.classList.contains('on');
-			pool.style.display = on ? '' : 'none';
-			dns1.parentNode.style.display = (on && dnsMode.value == 'manual') ? '' : 'none';
-			dns2.parentNode.style.display = dns1.parentNode.style.display;
-			dhSw.setAttribute('aria-checked', on ? 'true' : 'false');
+		const sync6 = () => {
+			st6.style.display = (proto6.value == 'static') ? '' : 'none';
 		};
-		dhSw.addEventListener('click', () => { dhSw.classList.toggle('on'); sync(); });
-		dnsMode.addEventListener('change', sync);
-		sync();
+		proto6.addEventListener('change', sync6);
+		sync6();
 
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' },
 			[T('保存并应用', 'Save and apply')]);
-		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
-		this._ctx = { ipIn, maskIn, dhSw, startIn, endIn, leaseIn, dnsMode, dns1, dns2, dhcpOption: opts };
 
-		return E('div', { 'class': 'td-lan' }, [
+		applyBtn.addEventListener('click', ui.createHandlerFn(this, 'apply'));
+		this._ctx = { proto: proto, dnsMode: dnsMode, proto6: proto6, vlanSw: vlanSw, vlanSid: vlanSid, vlanIn: vlanIn, mac: mac, mtu: mtu };
+
+		const root = E('div', { 'class': 'td-internet' }, [
 			E('div', { 'class': 'td-head' }, [
-				E('h1', {}, [T('局域网', 'LAN')]),
-				E('small', {}, [T('配置本机内网地址与 DHCP。不填的字段保持原样。', 'LAN address and DHCP. Empty fields keep their current value.')])
+				E('h1', {}, [T('网络', 'Network')]),
+				E('small', {}, [T('配置本机（AP）的网络地址。不填的字段保持原样。', 'Configure the AP network address. Empty fields keep their current value.')])
+			]),
+			cardWac,
+			E('section', { 'class': 'td-card td-sect' }, [
+				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('IPv4', 'IPv4')])]),
+				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net4-proto' }, [T('IP 地址获取方式', 'Address method')]), proto]),
+				st4, dnsRow, dnsManual,
+				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net-vlan-sw' }, [T('VLAN', 'VLAN')]), vlanSw]), vlanGrp,
+				mtu, macRow
 			]),
 			E('section', { 'class': 'td-card td-sect' }, [
-				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('内网设置', 'LAN setup')])]),
-				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-ip' }, [T('设备地址', 'Device address')]), ipIn]),
-				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-mask' }, [T('子网掩码', 'Subnet mask')]), maskIn]),
-				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'lan-dhcp' }, [T('DHCP 服务器', 'DHCP server')]), dhSw]),
-				pool
+				E('div', { 'class': 'td-head' }, [E('h2', {}, [T('IPv6', 'IPv6')])]),
+				E('div', { 'class': 'net-f' }, [E('label', { 'for': 'net6-proto' }, [T('IP 地址获取方式', 'Address method')]), proto6]),
+				st6
 			]),
 			applyBtn,
-			E('div', { id: 'lan-result' })
+			E('div', { id: 'net-result' })
 		]);
 
-		function fldWrap(id, label, input) {
-			return E('div', { 'class': 'net-f' }, [E('label', { 'for': id }, [label]), input]);
-		}
+		return root;
 	},
 
 	apply() {
-		const c = this._ctx, ctx = c;
-		const setNet = {}, setDhcp = {}, delDhcp = [];
+		const ctx = this._ctx;
+		const p = ctx.proto.value;
+		const p6 = ctx.proto6.value;
 
-		/* ---- 设备地址/掩码：填了才写；掩码必须连续合法 ---- */
-		const maskV = c.maskIn.value.trim();
-		if (maskV && maskPrefix(maskV) == null) {
-			td.toast(T('子网掩码格式不正确', 'Invalid subnet mask')); return;
-		}
-		const ipV = c.ipIn.value.trim();
-		if (ipV && ip2int(ipV) == null) {
-			td.toast(T('设备地址格式不正确', 'Invalid device address')); return;
-		}
-		if (ipV) setNet.ipaddr = ipV;
-		if (maskV) setNet.netmask = maskV;
+		const lanSet = {}, lanDel = [];
+		lanSet.proto = p;
 
-		/* 修正 IP/掩码后子网基址可能变化：DHCP 按新基址校验 */
-		const baseIp = ipV || '192.168.1.1', baseMask = maskV || '255.255.255.0';
-		const pref = maskPrefix(baseMask);
-		const base = (ip2int(baseIp) & ((pref == 0) ? 0 : (0xFFFFFFFF << (32 - pref)) >>> 0)) >>> 0;
-		const size = (pref >= 31) ? 2 : (2 ** (32 - pref));
-
-		/* ---- DHCP ---- */
-		if (!c.dhSw.classList.contains('on')) {
-			setDhcp.ignore = '1';
+		if (p == 'static') {
+			const ip = document.getElementById('net4-ip').value.trim();
+			const mask = document.getElementById('net4-mask').value.trim();
+			const gw = document.getElementById('net4-gw').value.trim();
+			if (!ip || !gw) { td.toast(T('请填写 IP 地址和网关', 'Please enter the IPv4 address and gateway')); return; }
+			lanSet.ipaddr = ip;
+			if (mask) lanSet.netmask = mask;
+			lanSet.gateway = gw;
 		} else {
-			setDhcp.ignore = '0';
-			const s = ip2int(c.startIn.value.trim());
-			const e = ip2int(c.endIn.value.trim());
-			const lease = parseFloat(c.leaseIn.value);
-			if (isNaN(s) || isNaN(e)) { td.toast(T('请填写开始地址和结束地址', 'Enter the start and end addresses')); return; }
-			if ((s >>> 0) < base + 1 || (s >>> 0) > base + size - 2) {
-				td.toast(T('开始地址不在本机子网内', 'Start address is outside the LAN subnet')); return;
-			}
-			if ((e >>> 0) < (s >>> 0) || (e >>> 0) > base + size - 2) {
-				td.toast(T('结束地址必须不小于开始地址且在本机子网内', 'End address must be ≥ start and inside the LAN subnet')); return;
-			}
-			if (isNaN(lease) || lease <= 0) { td.toast(T('请填写租约时间（小时）', 'Enter the lease time in hours')); return; }
-			setDhcp.start = String((s >>> 0) - base);
-			setDhcp.limit = String((e >>> 0) - (s >>> 0) + 1);
-			setDhcp.leasetime = (Number.isInteger(lease) ? String(lease) + 'h' : String(Math.round(lease * 3600)));
+			lanDel.push('ipaddr', 'netmask', 'gateway');
+		}
 
-			/* DNS：自动=移除下发的 option 6（保留其它自定义 option）；手动=主/次写 option 6 */
-			const remain = (this._ctx.dhcpOption || []).filter(o => String(o).replace(/\s+/g, '').indexOf('6,') != 0);
-			if (ctx.dnsMode.value == 'manual') {
-				const d1 = c.dns1.value.trim(), d2 = c.dns2.value.trim();
-				const arr = [ d1, d2 ].filter(v => v);
-				if (!arr.length) { td.toast(T('请填写 DNS 服务器，或选回自动（使用 WAN 口 DNS）', 'Enter a DNS server, or switch back to automatic')); return; }
-				for (const v of arr) if (ip2int(v) == null) { td.toast(T('DNS 服务器格式不正确', 'Invalid DNS server address')); return; }
-				setDhcp.dhcp_option = remain.concat(arr.map(v => '6,' + v));
+		/* DNS：自动=不写（网关 WAC 下发）；手动=写主/次 */
+		const dnsManualMode = (p == 'static') || (ctx.dnsMode.value == 'manual');
+		if (dnsManualMode) {
+			const d1 = document.getElementById('net4-dns1').value.trim();
+			const d2 = document.getElementById('net4-dns2').value.trim();
+			if (d1 || d2) lanSet.dns = [ d1, d2 ].filter(v => v);
+			else if (p == 'static') lanDel.push('dns');
+			else { td.toast(T('请至少填写一条 DNS 服务器，或选回自动获取', 'Enter at least one DNS server, or switch back to automatic')); return; }
+		} else {
+			lanDel.push('dns');
+		}
+
+		/* IPv6：off=ipv6='0'（默认）；auto=ip6assign 由 RA/网关分发；手动=写 ip6addr（addr/plen）+ ip6gw */
+		if (p6 == 'off') {
+			lanSet.ipv6 = '0';
+			lanDel.push('ip6addr', 'ip6gw', 'ip6assign');
+		} else {
+			lanDel.push('ipv6');
+			if (p6 == 'static') {
+				const a6 = document.getElementById('net6-addr').value.trim();
+				const pl6 = document.getElementById('net6-plen').value.trim();
+				const gw6 = document.getElementById('net6-gw').value.trim();
+				if (!a6) { td.toast(T('请填写 IPv6 地址', 'Please enter the IPv6 address')); return; }
+				if (!/^\d+$/.test(pl6) || +pl6 < 1 || +pl6 > 128) {
+					td.toast(T('前缀长度须为 1–128 的整数', 'Prefix length must be an integer between 1 and 128'));
+					return;
+				}
+				lanSet.ip6addr = a6 + '/' + pl6;
+				if (gw6) lanSet.ip6gw = gw6; else lanDel.push('ip6gw');
+				lanDel.push('ip6assign');
 			} else {
-				if (remain.length) setDhcp.dhcp_option = remain;
-				else delDhcp.push('dhcp_option');
+				lanDel.push('ip6addr', 'ip6gw');
+				lanSet.ip6assign = '64';
 			}
 		}
-		/* 关闭 DHCP 时 DNS/地址池配置无意义，一并清掉 */
-		if (c.dhSel.value == 'off') delDhcp.push('start', 'limit', 'leasetime', 'dhcp_option');
 
-		return uci.load(['network', 'dhcp']).then(() => {
-			for (const k in setNet) uci.set('network', 'lan', k, setNet[k]);
-			for (const k in setDhcp) uci.set('dhcp', 'lan', k, setDhcp[k]);
-			for (const o of delDhcp) uci.unset('dhcp', 'lan', o);
+		/* VLAN：开=建 8021q 子设备 lan.vid（over br-lan）并让 lan 挂上去；关=删子设备还原直通。
+		 * 保留 ID：1（默认）、2、WAC 组播/管理 VLAN——AP 管理面不得与业务 tag 冲突 */
+		const vlanOn = ctx.vlanSw.classList.contains('on');
+		const vlanV = ctx.vlanIn.value.trim();
+		if (vlanOn && (!/^\d+$/.test(vlanV) || +vlanV < 1 || +vlanV > 4094)) {
+			td.toast(T('VLAN ID 须为 1–4094 的整数', 'VLAN ID must be an integer between 1 and 4094')); return;
+		}
+		if (vlanOn && (vlanV == '1' || vlanV == '2')) {
+			td.toast(T('VLAN ID 1 和 2 为系统保留，不可使用', 'VLAN IDs 1 and 2 are reserved')); return;
+		}
+		const devSet = {}, devDel = [];
+		let lanNewDev = null;
+		if (vlanOn) {
+			if (ctx.vlanSid) {
+				uci.set('network', ctx.vlanSid, 'name', 'lan.' + vlanV);
+				uci.set('network', ctx.vlanSid, 'vid', vlanV);
+			}
+			lanSet.device = 'lan.' + vlanV;
+			if (!ctx.vlanSid) lanNewDev = { name: 'lan.' + vlanV, type: '8021q', ifname: 'br-lan', vid: vlanV };
+		} else if (ctx.vlanSid) {
+			devDel.push(ctx.vlanSid);
+			/* 必须显式指回桥设备：unset 会让 netifd 悬空（lan 起不来） */
+			lanSet.device = 'br-lan';
+		}
+
+		/* MTU：填了才写（576–9000），留空还原默认（unset） */
+		const mtuV = ctx.mtu.querySelector('input').value.trim();
+		if (mtuV) {
+			if (!/^\d+$/.test(mtuV) || +mtuV < 576 || +mtuV > 9000) {
+				td.toast(T('MTU 须为 576–9000 的整数', 'MTU must be an integer between 576 and 9000')); return;
+			}
+			if (mtuV != '1500') lanSet.mtu = mtuV; else lanDel.push('mtu');
+		} else lanDel.push('mtu');
+
+		/* MAC 地址克隆：填了才写（12 位十六进制冒号分隔），留空=还原物理 MAC（unset） */
+		const macV = ctx.mac.value.trim().toUpperCase();
+		if (macV) {
+			if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(macV)) {
+				td.toast(T('MAC 地址格式不正确（如 AA:BB:CC:DD:EE:FF）', 'Invalid MAC address (e.g. AA:BB:CC:DD:EE:FF)')); return;
+			}
+			if (macV == ctx.mac.placeholder) lanDel.push('macaddr');
+			else lanSet.macaddr = macV;
+		} else lanDel.push('macaddr');
+
+		return uci.load(['network', 'wac-agent']).then(() => {
+			for (const k in lanSet) uci.set('network', 'lan', k, lanSet[k]);
+			for (const o of lanDel) uci.unset('network', 'lan', o);
+			for (const d of devDel) uci.remove('network', d);
+			/* AC 地址（仅未连接时可编辑）：填写则写 wac-agent.main.broker_host（随主链 save 落盘，apply 后重启 agent） */
+			const acIn = document.getElementById('net-ac-addr');
+			const acV = acIn ? acIn.value.trim() : '';
+			let acRestart = false;
+			if (acIn && acV) {
+				if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(acV)) { td.toast(T('AC 地址须为 IPv4 地址', 'AC address must be an IPv4 address')); return; }
+				if (acV != uci.get('wac-agent', 'main', 'broker_host')) {
+					uci.set('wac-agent', 'main', 'broker_host', acV);
+					acRestart = true;
+				}
+			}
+			if (lanNewDev) {
+				const ns = uci.add('network', 'device');
+				uci.set('network', ns, 'name', lanNewDev.name);
+				uci.set('network', ns, 'type', lanNewDev.type);
+				uci.set('network', ns, 'ifname', lanNewDev.ifname);
+				uci.set('network', ns, 'vid', lanNewDev.vid);
+			}
 
 			return uci.save().then(() => uci.apply(120, false)).then(() => {
-				const box = document.getElementById('lan-result');
+				/* AC 地址变更：网络应用完成后重启 agent 重新连 AC */
+				if (acRestart) fs.exec('/etc/init.d/wac-agent', ['restart']);
+				const box = document.getElementById('net-result');
 				box.innerHTML = '<div class="alert-message info"><h4>' +
-					esc(T('已保存，正在应用…', 'Saved, applying…')) + '</h4></div>';
-				/* 改设备地址后本机可能换网段，8 秒后按 lan 口回读提示 */
-				return new Promise(res => setTimeout(res, 8000)).then(() => {
-					const h = box.querySelector('h4');
-					if (h) h.textContent = T('已应用。若修改了设备地址，请用新地址重新访问本机。',
-						'Applied. If the device address changed, reconnect using the new address.');
-				});
+					esc(T('已保存，正在应用…若修改了 IP 地址，请用新地址重新访问本页。', 'Saved, applying… If the address changed, reopen this page with the new address.')) + '</h4></div>';
 			}).catch(e => {
 				td.toast(T('应用失败：', 'Apply failed: ') + (e && e.message ? e.message : e));
 			});
