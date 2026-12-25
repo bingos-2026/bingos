@@ -28,7 +28,20 @@ local DIR        = "/etc/wac"
 local WINDOW     = "/tmp/wac.window"
 
 -- ---------------------------------------------------------------- helpers
-local function log(m) os.execute("logger -t wac-agent '" .. tostring(m):gsub("'", "") .. "'") end
+-- 58n（r10 自 WAC 线 3f4300716ec 移植）：独立日志——不进 syslog/logread，写 /tmp/log/wac-agent.log（512KB 轮转 .old，mkdir 自建，tmpfs 重启即清）
+local function log(m)
+	local LOGDIR = "/tmp/log"
+	os.execute("mkdir -p " .. LOGDIR)
+	local line = os.date("%b %d %H:%M:%S") .. " wac-agent: " .. tostring(m):gsub("[%z\1-\31\127']", " ") .. "\n"
+	local p = LOGDIR .. "/wac-agent.log"
+	local f = io.open(p, "a")
+	if not f then return end
+	f:write(line); f:close()
+	local fh = io.open(p, "r")
+	if fh then local n = fh:seek("end"); fh:close()
+		if n > 524288 then os.execute("mv " .. p .. " " .. p .. ".old") end
+	end
+end
 local function readf(p) local f = io.open(p, "r"); if not f then return nil end; local d = f:read("*a"); f:close(); return d end
 local function writef(p, d) local f = io.open(p, "w"); if not f then return false end; f:write(d); f:close(); return true end
 local function shell(c) local f = io.popen(c .. " 2>&1"); local d = f:read("*a"); f:close(); return d end
