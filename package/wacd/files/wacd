@@ -874,6 +874,21 @@ local methods = {
 			cursor:commit("wacd")
 			aliases[sn] = name
 			if aps[sn] then aps[sn].alias = name end
+			-- 58q11：名称落地设备本体——在线非 self AP 经 MQTT 下发 rename cmd（agent 写
+			-- system hostname+内核即时生效，hello 上报名随之一致）；self=AC 本机直接改 hostname
+			local now_t = os.time()
+			if sn == "LOCAL" or (aps[sn] and aps[sn].self) then
+				cursor:set("system", "@system[0]", "hostname", name)
+				cursor:save("system")
+				cursor:commit("system")
+				os.execute(("echo '%s' > /proc/sys/kernel/hostname"):format(name:gsub("'", "")))
+				log("rename self hostname -> " .. name)
+			elseif aps[sn] and aps[sn].status_ts and (now_t - aps[sn].status_ts) <= ONLINE_WINDOW then
+				send_async(sn, "rename", { name = name })
+				log("rename dispatched -> " .. sn)
+			else
+				log("rename alias-only (offline) " .. sn)
+			end
 			log("rename " .. sn .. " -> " .. name)
 			conn:reply(req, { code = "ok", sn = sn, name = name })
 		end, { sn = "required", name = "required" },

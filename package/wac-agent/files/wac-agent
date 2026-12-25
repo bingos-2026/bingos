@@ -926,6 +926,21 @@ local function handle_cmd(topic, payload)
 		local r = apply_config(p)
 		result = { code = r.code, reason = r.reason, applied_hash = applied_hash(), pending_reboot = false }
 		if r.code == "ok" then event("config_applied", "hash=" .. tostring(result.applied_hash)) end
+	elseif cmd.type == "rename" then
+		-- 58q11：AC 下发改名——落地设备名称：uci system hostname 持久化 + 内核即时生效
+		-- hello/status 上报名走 hostname() 读 system 段，改名后自动一致
+		local n = tostring(p.name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if n == "" or #n > 64 then
+			result = { code = "bad_name", note = "name 1..64 chars required" }
+		else
+			cursor:set("system", "@system[0]", "hostname", n)
+			cursor:save("system")
+			cursor:commit("system")
+			shell(("echo '%s' > /proc/sys/kernel/hostname"):format(n:gsub("'", "")))
+			log("rename -> " .. n)
+			event("renamed", n)
+			result = { code = "ok", name = n }
+		end
 	elseif cmd.type == "kick_client" then
 		local n = kick_mac(p.mac or "", p.ifname)
 		result = { code = n > 0 and "ok" or "not_found" }
