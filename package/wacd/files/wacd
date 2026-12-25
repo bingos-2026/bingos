@@ -60,6 +60,48 @@ end)
 local function ap_name(sn, fallback)
 	return aliases[sn] or fallback
 end
+
+-- 58q12：AP 台账落 flash（/etc/wac/aps.json，overlay 持久）——重启 wacd/整机后列表不丢，
+-- 启动即恢复离线画像；agent hello 到来自动刷新为在线。防抖 120s+内容 hash 比对限 jffs2 磨损。
+local APS_STORE = "/etc/wac/aps.json"
+local aps_store_last, aps_store_ts = nil, 0
+local function aps_store_save()
+	if (os.time() - aps_store_ts) < 120 then return end
+	local out = {}
+	for sn, a in pairs(aps) do
+		if not a.self then
+			out[#out+1] = {
+				sn = sn, name = a.name, model = a.model, mac = a.mac, ip = a.ip,
+				fw = a.fw, claimed = a.claimed, factory_closed = a.factory_closed,
+			}
+		end
+	end
+	local raw = cjson.encode(out)
+	if raw == aps_store_last then aps_store_ts = os.time(); return end
+	local f = io.open(APS_STORE, "w")
+	if f then f:write(raw); f:close() end
+	aps_store_last, aps_store_ts = raw, os.time()
+end
+local function aps_store_load()
+	local f = io.open(APS_STORE, "r")
+	if not f then return end
+	local ok, list = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	if not ok or type(list) ~= "table" then return end
+	local n = 0
+	for _, a in ipairs(list) do
+		if a.sn and a.sn ~= "" and not aps[a.sn] then
+			aps[a.sn] = {
+				sn = a.sn, name = a.name, model = a.model, mac = a.mac, ip = a.ip,
+				fw = a.fw, claimed = a.claimed, factory_closed = a.factory_closed,
+				kicks = 0, events = 0, seen = 0, status_ts = nil, online_ts = nil,
+			}
+			n = n + 1
+		end
+	end
+	log("aps store loaded: " .. tostring(n) .. " entries (offline until hello)")
+end
+aps_store_load()
 if cursor:get("wacd", "main", "enabled") == "0" then
 	log("disabled by uci, exiting")
 	os.exit(0)
@@ -505,6 +547,7 @@ tick = function()
 	if now - (tick_last_log or 0) >= 60 then
 		tick_last_log = now
 		log("tick alive, aps=" .. tostring((function() local n=0 for _ in pairs(aps) do n=n+1 end return n end)()))
+		pcall(aps_store_save)  -- 58q12：台账防抖落 flash（120s+内容比对，变才写）
 	end
 	local f = io.open(HB_PATH, "r")
 	local last = f and tonumber((f:read("*l"))) or 0
