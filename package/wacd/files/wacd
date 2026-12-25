@@ -652,6 +652,11 @@ local function send_async(sn, cmd, payload, on_done)
 		return
 	end
 	pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })
+	-- 58q16b：send timeout 不再一击致命——重试 3 次指数退避（6s/12s/24s），
+	-- agent cmd 幂等缓存对同 id 重发直回 replay，不重复执行。
+	-- agent 短暂离线（apply_config 长操作/重连窗口）期间命令不再必丢
+	local attempts = 0
+	local backoff = SEND_TIMEOUT
 	local deadline = os.time() + (CMD_TIMEOUT[cmd] or SEND_TIMEOUT)
 	local function poll()
 		local p = pending[id]
@@ -659,10 +664,18 @@ local function send_async(sn, cmd, payload, on_done)
 			timer_refs["poll-" .. id] = nil
 			pending[id] = nil
 			if on_done then on_done(p.res) end
+		elseif p and os.time() >= deadline and attempts < 2 then
+			attempts = attempts + 1
+			log("send timeout on " .. tostring(sn) .. "/" .. tostring(cmd) .. " (attempt " .. attempts .. "/3), retry in " .. backoff .. "s")
+			pub(base_t .. "/" .. sn .. "/cmd", { id = id, type = cmd, payload = payload })  -- 同 id 重发，agent 幂等兜底
+			deadline = os.time() + backoff
+			backoff = backoff * 2
+			timer_refs["poll-" .. id] = poll
+			timer_refs["t-" .. id] = uloop.timer(poll, 500)
 		elseif not p or os.time() >= deadline then
 			timer_refs["poll-" .. id] = nil
 			pending[id] = nil
-			log("send timeout on " .. tostring(sn) .. "/" .. tostring(cmd) .. ", forcing reconnect")
+			log("send timeout on " .. tostring(sn) .. "/" .. tostring(cmd) .. " after " .. (attempts + 1) .. " attempts, forcing reconnect")
 			connected = false
 			pcall(function() client:disconnect() end) -- 半开连接自救，主 tick 会重连
 			if on_done then on_done({ code = "timeout" }) end
