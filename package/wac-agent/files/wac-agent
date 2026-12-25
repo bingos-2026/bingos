@@ -192,6 +192,31 @@ local function applied_hash()
 	return sha256(canonical_cfg(c))
 end
 
+-- 自愈防抖的结构检查（58q16b）：desired 里的受管 wlan 段在 uci wireless 是否齐全
+-- （hash 相同但段缺失——如被外部清掉——仍须 apply；结构齐 + hash 一致才可 skip）
+local function iface_structure_ok(want)
+	local want_n, bands_want = 0, {}
+	for _, w in ipairs(want.wlan or {}) do
+		want_n = want_n + 1
+		local b = w.band or w.radio or ""
+		if b ~= "" then bands_want[b] = true end
+	end
+	local have_n, bands_have = 0, {}
+	local c = uci.cursor()
+	c:foreach("wireless", "wifi-iface", function(s)
+		if s.managed == "1" and not s.fallback then
+			have_n = have_n + 1
+			local b = radio_band(s.device or "")
+			if b ~= "" then bands_have[b] = true end
+		end
+	end)
+	if have_n < want_n then return false, "iface_count " .. have_n .. "<" .. want_n end
+	for b in pairs(bands_want) do
+		if not bands_have[b] then return false, "missing_band_" .. b end
+	end
+	return true
+end
+
 -- ---------------------------------------------------------------- 驱动抽象
 local driver = (cursor:get("wac-agent", "main", "driver")) or "auto"
 if driver == "auto" then
@@ -334,6 +359,10 @@ end
 -- ---------------------------------------------------------------- 配置落地 + 自愈（P0-6）
 local applying = false
 local last_heal = 0
+-- 自愈防抖状态：applied 稳定（上次自愈 apply 后 hash 不变）= 重复 apply 是无谓的热重启，
+-- 正是 mtwifi 驱动脏态积累（多次热重启→wait_radios_up 永不收敛→cmd 卡死）的根源（58q16b）
+local last_heal_applied = nil   -- 上一次自愈 apply 完成后的 applied_hash
+local heal_skip_logged = false -- skip 原因只记一次，防日志刷屏
 local last_hello = 0
 local set_window, clear_window  -- 前向声明（apply_config 回滚自愈路径要用）
 
@@ -348,9 +377,15 @@ local function wait_radios_up(sec)
 	-- mtwifi：netifd up 标志与内核实际不同步（实测 0 up 但空口 beacon 正常），
 	-- 改读 iwconfig——带 ESSID+Master 的 iface 数 ≥ 非 disabled radio 数即认为收敛
 	local deadline = os.time() + (sec or 60)
+	-- 迭代数硬上限（58q16b）：设备无 RTC，时钟跳变（NTP 校时/disc 探针 date -s）可让 os.time()
+	-- deadline 永不到达 → apply 在等待循环里永久卡死（cmd done 排不上，整条命令链冻结）。
+	-- 每轮固定 ~2s（sleep 2），迭代上限=秒数折算，时钟跳变也无法拖长总时长
+	local max_iter = math.max(5, math.floor((sec or 60) / 2) + 5)
 	local saw_down = false
 	local stable = 0
-	while os.time() < deadline do
+	local it = 0
+	while it < max_iter do
+		it = it + 1
 		if driver == "mtwifi" then
 			-- 两阶段：先等 BSS 掉到谷底(reload 开始)，再等回升 ≥ 期望数(收敛完成)
 			-- 单阶段会在 reload 未启动时被旧 beacon 骗过 → no_ifname
@@ -470,8 +505,13 @@ local function apply_config(cfg)
 		if (w.disabled or "0") ~= "1" and w.disabled ~= true then
 			-- 校验带重试窗口：mtwifi reload 慢（≥15s），30s 内轮询等 iface 起来
 			local ifname, okv, why = nil, false, "no_ifname"
-			local deadline = os.time() + (driver == "mtwifi" and 150 or 30)  -- mtwifi 收敛 60~90s+，重试窗同步放宽
-			while os.time() < deadline do
+			local verify_sec = (driver == "mtwifi" and 150 or 30)  -- mtwifi 收敛 60~90s+，重试窗同步放宽
+			local deadline = os.time() + verify_sec
+			-- 同 wait_radios_up：迭代数硬上限防时钟跳变卡死（58q16b）
+			local max_iter = math.floor(verify_sec / 2) + 5
+			local it = 0
+			while it < max_iter do
+				it = it + 1
 				os.execute("sleep 2")
 				touch_hb()  -- verify 长循环同样阻塞 uloop，防 wd 误杀
 				if driver == "mtwifi" then
@@ -712,6 +752,18 @@ local function clients_report(force)
 end
 
 -- ---------------------------------------------------------------- cmd 分发（v2.1 §4.3 + v4.0 增补）
+-- cmd config 排队（58q16b）：apply 进行中不再直接 busy 拒绝——最多等 30s
+-- （迭代计数防时钟跳变），超时才回 busy；期间 touch_hb 防看门狗误杀
+local function wait_apply_window(max_s)
+	max_s = max_s or 30
+	for _ = 1, max_s do
+		if not applying then return true end
+		touch_hb()
+		os.execute("sleep 1")
+	end
+	return not applying
+end
+
 local function handle_cmd(topic, payload)
 	local okj, cmd = pcall(cjson.decode, payload)
 	if not okj or not cmd or not cmd.id then return end
@@ -737,9 +789,18 @@ local function handle_cmd(topic, payload)
 		result = { code = "ok", factory_closed = true, credentials_applied = MQ_USER ~= nil }
 	elseif cmd.type == "config" then
 		log("cmd-in config id=" .. tostring(cmd.id) .. " ssid=" .. tostring(p.wlan and p.wlan[1] and p.wlan[1].ssid))
-		local r = apply_config(p)
-		result = { code = r.code, reason = r.reason, applied_hash = applied_hash(), pending_reboot = false }
-		if r.code == "ok" then event("config_applied", "hash=" .. tostring(result.applied_hash)) end
+		if applying then log("cmd config queued: apply in progress, id=" .. tostring(cmd.id) .. " (max 30s)") end
+		if not wait_apply_window(30) then
+			result = { code = "busy", reason = "apply_in_progress", note = "queued 30s timeout" }
+		else
+			local r = apply_config(p)
+			-- cmd 侧 apply 也更新自愈防抖基线（58q16b）：apply 后的实态即自愈比对的起点，
+			-- 否则首 tick 自愈会对刚 apply 过的配置再全量重推一次（多一次热重启）
+			last_heal_applied = applied_hash()
+			heal_skip_logged = false
+			result = { code = r.code, reason = r.reason, applied_hash = last_heal_applied, pending_reboot = false }
+			if r.code == "ok" then event("config_applied", "hash=" .. tostring(result.applied_hash)) end
+		end
 	elseif cmd.type == "rename" then
 		-- 58q11：AC 下发改名——落地设备名称：uci system hostname 持久化 + 内核即时生效
 		local n = tostring(p.name or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -979,14 +1040,36 @@ local function tick()
 		end
 		clients_report(false)
 		-- 托管硬锁：managed 且 desired 存在时自愈漂移（60s 比对 + 5min 限速）
+		-- 防抖（58q16b，apply 卡死根因修复）：重复全量 apply = 每 5min 一次 mtwifi 热重启，
+		-- 多次后驱动进脏态（wait_radios_up 永不收敛 → cmd config 卡死）。三条 skip 判据：
+		-- ① applied_hash==desired_hash 且 iface 结构无缺失 → skip；
+		-- ② applied 稳定（上次自愈 apply 后 hash 不变，重推是 no-op）且结构无缺失 → skip；
+		-- ③ 结构缺失（受管段被外部删掉）→ 仍 apply
 		if is_managed() and os.time() - last_heal >= 300 then
 			local raw = readf(DIR .. "/desired.json")
 			if raw then
 				local okj, want = pcall(cjson.decode, raw)
-				if okj and want.desired_hash and want.desired_hash ~= applied_hash() then
-					last_heal = os.time()
-					event("drift_heal", "reapplying AC config")
-					apply_config(want)
+				if okj and want and want.desired_hash then
+					local ah = applied_hash()
+					local sok, sok_why = iface_structure_ok(want)
+					local hash_match = (ah == want.desired_hash)
+					local applied_stable = (last_heal_applied ~= nil and ah == last_heal_applied)
+					if (hash_match or applied_stable) and sok then
+						last_heal = os.time()
+						if not heal_skip_logged then
+							heal_skip_logged = true
+							log("drift heal skip: " .. (hash_match and ("hash match " .. ah:sub(1, 8)) or "applied stable after last heal") .. " + iface structure ok")
+						end
+					else
+						heal_skip_logged = false
+						last_heal = os.time()
+						local why = (not sok) and ("iface_missing:" .. tostring(sok_why))
+							or (hash_match and "hash_drift" or "applied_unstable")
+						event("drift_heal", "reapplying AC config (" .. why .. ")")
+						log("drift heal apply: " .. why)
+						apply_config(want)
+						last_heal_applied = applied_hash()
+					end
 				end
 			end
 		end
