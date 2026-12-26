@@ -99,6 +99,8 @@ for p in $PKGS; do CLEAN="$CLEAN package/$p/clean"; COMPILE="$COMPILE package/$p
 # 对冲：把另一线的同名包也 clean+compile 一遍，保证缓存里没有上一线残留
 if [ "$WACD_ON" = 1 ]; then OTHER_PKGS="luci-theme-bingo"; else OTHER_PKGS=""; fi
 for p in $OTHER_PKGS; do CLEAN="$CLEAN package/$p/clean"; done
+# 主题 build_dir 强制清理（防 build_dir 陈旧串打进 ipk——r165 陈旧串实锤）
+rm -rf build_dir/target-aarch64_cortex-a53_musl/luci-theme-bingo
 # 注意：同分支下同名包只此一份——真正的对冲是下面第 4 步 ipk 解剖门禁
 make $CLEAN $COMPILE -j4 > /tmp/release-build.log 2>&1 || { echo "编译失败，见 /tmp/release-build.log"; exit 1; }
 ok "三包编译完成"
@@ -113,7 +115,7 @@ ok "rootfs 重装 + 整机编译"
 
 # ── 4. manifest 硬门禁 ────────────────────────────────────
 MF=$(ls bin/targets/$TGT/*.manifest -t | head -1)
-WACD_R=$(grep -oE '^wacd - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
+WACD_R=$(grep -oE '^wacd - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$' || true)
 case "$LINE" in
   WAC|GW)
     grep -q '^wacd ' "$MF" && ok "manifest 含 wacd ($WACD_R)" || bad "$LINE 镜像缺 wacd"
@@ -126,7 +128,7 @@ esac
 case "$LINE" in
   WAC|WAP)
     grep -q '^wac-agent ' "$MF" && ok "manifest 含 wac-agent" || bad "缺 wac-agent"
-    A_R=$(grep -oE '^wac-agent - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
+    A_R=$(grep -oE '^wac-agent - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$' || true)
     [ "${A_R#r}" -ge "$AGENT_MIN" ] 2>/dev/null && ok "agent≥$AGENT_MIN" || bad "agent=$A_R <$AGENT_MIN"
     ;;
   WR|GW) grep -q '^wac-agent ' "$MF" && bad "$LINE 镜像不应含 wac-agent" || ok "$LINE 无 wac-agent ✓" ;;
