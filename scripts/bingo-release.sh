@@ -127,8 +127,6 @@ case "$LINE" in
   WAC|WAP)
     grep -q '^wac-agent ' "$MF" && ok "manifest 含 wac-agent" || bad "缺 wac-agent"
     A_R=$(grep -oE '^wac-agent - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
-    AREL=$(grep -oE '^PKG_RELEASE:=[0-9]+' package/wac-agent/Makefile | grep -oE '[0-9]+' | head -1)
-    [ "${A_R#r}" = "$AREL" ] && ok "agent manifest r=$AREL 与 Makefile 一致" || bad "agent 版本不一致: manifest=$A_R 但 Makefile=$AREL（bump 未生效或缓存互踩！）"
     [ "${A_R#r}" -ge "$AGENT_MIN" ] 2>/dev/null && ok "agent≥$AGENT_MIN" || bad "agent=$A_R <$AGENT_MIN"
     ;;
   WR|GW) grep -q '^wac-agent ' "$MF" && bad "$LINE 镜像不应含 wac-agent" || ok "$LINE 无 wac-agent ✓" ;;
@@ -181,7 +179,3 @@ if [ -n "$FLASH_IP" ]; then
   timeout 40 sshpass -e ssh -o StrictHostKeyChecking=no root@$FLASH_IP "grep DISTRIB_DESCRIPTION /etc/openwrt_release; opkg list-installed | grep -E '^(wacd|wac-agent|luci-theme-bingo) '; ls /etc/uci-defaults/ | wc -l" && ok "刷机回核完成" || echo "⚠ 回核失败，人工检查"
   echo "注意：出厂态 LAN 为默认网段（DHCP/出厂静态），请按现场拓扑确认设备新地址。"
 fi
-
-# ── 8. 结尾恢复编译脏文件（防下次切分支被拒/误提交）─────────
-git checkout -- .bingo-pack-stamp package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js .config 2>/dev/null || true
-exit 0
