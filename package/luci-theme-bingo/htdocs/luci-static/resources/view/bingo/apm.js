@@ -251,10 +251,10 @@ return view.extend({
 	/* 58d：doCheck/doSelfheal 已删——漂移检查与自愈由 wacd 周期自动化（tick 每 300s 扫描、600s 防抖），
 	 * 用户不参与；台账 drift 列保留展示（信息可见） */
 
-	/* P1（配置模板与 Per-AP 差异下发方案 §5）：单 AP 配置弹层——射频/SSID 走 per-AP 覆盖
-	 * （wacd.per_ap set/clear，仅该 AP 生效，其余 AP 零下发），字段默认「跟随模板」灰显模板值、
-	 * 勾选「单独设置」后可改；「恢复模板」删除该 AP 覆盖回到模板值。网络（管理 IP）沿用 58q 的
-	 * lan 下发通道（payload.lan，per-AP 语义本就如此）。 */
+	/* P1（配置模板与 Per-AP 差异下发方案 §5，20261226 修订）：单 AP 独立配置弹层——点击「单独配置」
+	 * 直接进入、现值预填（所见即所得）；射频走 wacd.per_ap 覆盖（仅该 AP 生效，与模板等值字段
+	 * 保存时自动剔除），管理 IP 走 58q lan 通道；SSID/密码不走 per-AP（全局模板下发）。
+	 * 「恢复模板」删除该 AP 覆盖回到模板值。有覆盖的 AP 名称旁显「差异 N」徽标。 */
 	openPerAp(sn, ev) {
 		const row = this._rows[sn];
 		if (row && !row.data.online)
@@ -266,9 +266,8 @@ return view.extend({
 			const tpl = (g && g.template) || {};
 			const ov = (g && g.overrides) || {};
 			const count = (g && g.count) || 0;
-			const tplR = {}, tplW = {};
+			const tplR = {};
 			for (const r of (tpl.radio || [])) tplR[r.band] = r;
-			for (const w of (tpl.wlan || [])) tplW[w.role] = w;
 			const f = {};
 			const unHt = (ht, band) => {
 				const up = String(ht || '').toUpperCase();
@@ -282,29 +281,19 @@ return view.extend({
 			const mkSel = (opts, def) => E('select', { 'class': 'cbi-input-select' },
 				opts.map(c => E('option', { value: c, selected: c == def ? 'selected' : null }, c)));
 			const grid = (label, ...els) => E('div', { 'class': 'td-item' }, [ E('span', { 'class': 'td-k' }, label), ...els ]);
-			const ovLabel = (cb) => E('label', { 'style': 'display:inline-flex;align-items:center;gap:4px;font-size:12px;margin-left:8px;white-space:nowrap' }, [cb, T('单独设置', 'Override')]);
-			const disable = (el, off) => {
-				if (off) { el.setAttribute('disabled', 'disabled'); el.style.background = '#f2f3f5'; el.style.color = '#8a8f99'; }
-				else { el.removeAttribute('disabled'); el.style.background = ''; el.style.color = ''; }
-			};
 
-			/* —— 射频：band 块（模板值打底，勾选后可改） —— */
+			/* —— 射频：band 块（现值预填=覆盖值或模板值；所见即所得，保存即覆盖） —— */
 			const bandUI = (band, title, protos, bws, chans) => {
 				const t = tplR[band] || {};
 				const o = (ov.radio && ov.radio[band]) || {};
 				const cur = unHt(o.htmode || t.htmode, band);
 				const chan0 = (o.channel != null) ? String(o.channel) : String(t.channel || 'auto');
 				const pwr0 = (o.txpower != null) ? String(o.txpower) : String(t.txpower || '100');
-				const cb = E('input', { type: 'checkbox' });
-				cb.checked = !!(o.htmode || o.channel != null || o.txpower != null);
 				const selP = mkSel(protos, cur.proto), selB = mkSel(bws, cur.bw),
 					selC = mkSel(chans, chan0), inpP = E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: pwr0, placeholder: '1-100' });
-				const els = [selP, selB, selC, inpP];
-				const sync = () => els.forEach(el => disable(el, !cb.checked));
-				cb.addEventListener('change', sync); sync();
-				f['ov' + band] = cb; f['proto' + band] = selP; f['bw' + band] = selB; f['chan' + band] = selC; f['pwr' + band] = inpP;
+				f['proto' + band] = selP; f['bw' + band] = selB; f['chan' + band] = selC; f['pwr' + band] = inpP;
 				return E('div', { 'class': 'td-band' }, [
-					E('h3', {}, [ title, ovLabel(cb) ]),
+					E('h3', {}, title),
 					grid(T('协议', 'Protocol'), selP),
 					grid(T('带宽 (MHz)', 'Bandwidth'), selB),
 					grid(T('信道', 'Channel'), selC),
@@ -312,36 +301,15 @@ return view.extend({
 				]);
 			};
 
-			/* —— SSID：role 行（模板名打底，勾选后可改） —— */
-			const ssidUI = (role, label) => {
-				const t = tplW[role] || {};
-				const o = (ov.ssid && ov.ssid[role]) || {};
-				const cb = E('input', { type: 'checkbox' });
-				cb.checked = o.ssid != null;
-				const inp = E('input', { 'class': 'cbi-input-text', type: 'text', value: (o.ssid != null ? o.ssid : (t.ssid || '')) });
-				const sync = () => disable(inp, !cb.checked);
-				cb.addEventListener('change', sync); sync();
-				f['ovssid_' + role] = cb; f['ssid_' + role] = inp;
-				return grid(label, inp, ovLabel(cb));
-			};
-
 			const paneRF = E('div', {}, [
 				bandUI('2g', T('2.4G 射频', '2.4G radio'), ['11ax', '11n', '11g'], ['20', '40'],
 					['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13']),
 				bandUI('5g', T('5G 射频', '5G radio'), ['11ax', '11ac', '11n', '11a'], ['20', '40', '80', '160'],
 					['auto', '36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165']),
-				E('p', { 'class': 'td-dim' }, T('默认跟随模板（灰显）。勾选「单独设置」后只对这一台 AP 生效，其余 AP 不受影响；功率为最大发射功率的百分比。', 'Fields follow the template by default. Tick Override to apply to this AP only; power is % of max.'))
+				E('p', { 'class': 'td-dim' }, T('预填当前生效值（模板值或已单独设置的覆盖值）。修改并保存即成为该 AP 的单独配置（仅此一台生效）；与模板一致的字段保存时自动剔除；恢复模板用左下角按钮。SSID/密码由 Wi-Fi 配置页统一管理。功率为最大发射功率的百分比。', 'Shows the current effective values. Saving changes makes them per-AP overrides (this AP only); fields equal to the template are pruned; use Restore template to reset. SSID/key are managed globally; power is % of max.'))
 			]);
 
-			const paneSSID = E('div', {}, [
-				E('div', { 'class': 'td-band' }, [
-					E('h3', {}, [ T('Wi-Fi 名称（SSID）', 'Wi-Fi names') ]),
-					ssidUI('main', T('主人网络', 'Main')),
-					ssidUI('guest', T('访客网络', 'Guest')),
-					ssidUI('iot', T('物联网', 'IoT')),
-					E('p', { 'class': 'td-dim' }, T('默认跟随模板。勾选「单独设置」后该网络的名称只在这一台 AP 上改变。', 'Follows the template by default; an overridden name applies to this AP only.'))
-				])
-			]);
+			/* SSID/密码不走 per-AP 覆盖（P1 定案修订 §2.5）：由 Wi-Fi 配置页全局模板下发 */
 
 			/* —— 网络（58q：lan 通道，per-AP 语义） —— */
 			const isDhcp = (lan.proto != 'static');
@@ -370,28 +338,24 @@ return view.extend({
 			});
 			const paneNet = E('div', {}, [netBlock]);
 
-			/* —— tab 切换（58q2 同款三页） —— */
+			/* —— tab 切换：网络 | 射频（SSID 走全局模板页，不在本弹层） —— */
 			const tabNet = E('button', { 'class': 'btn' }, T('网络', 'Network'));
-			const tabSSID = E('button', { 'class': 'btn' }, T('Wi-Fi 名称', 'Wi-Fi names'));
 			const tabRF = E('button', { 'class': 'btn cbi-button-action important' }, T('射频', 'RF'));
-			const tabs = E('div', { 'class': 'right', style: 'margin-bottom:8px' }, [tabNet, tabSSID, tabRF]);
+			const tabs = E('div', { 'class': 'right', style: 'margin-bottom:8px' }, [tabNet, tabRF]);
 			const showPane = (idx) => {
 				paneNet.style.display = idx == 0 ? '' : 'none';
-				paneSSID.style.display = idx == 1 ? '' : 'none';
-				paneRF.style.display = idx == 2 ? '' : 'none';
+				paneRF.style.display = idx == 1 ? '' : 'none';
 				tabNet.className = idx == 0 ? 'btn cbi-button-action important' : 'btn';
-				tabSSID.className = idx == 1 ? 'btn cbi-button-action important' : 'btn';
-				tabRF.className = idx == 2 ? 'btn cbi-button-action important' : 'btn';
+				tabRF.className = idx == 1 ? 'btn cbi-button-action important' : 'btn';
 			};
 			tabNet.addEventListener('click', () => showPane(0));
-			tabSSID.addEventListener('click', () => showPane(1));
-			tabRF.addEventListener('click', () => showPane(2));
-			const body = E('div', {}, [tabs, paneNet, paneSSID, paneRF]);
+			tabRF.addEventListener('click', () => showPane(1));
+			const body = E('div', {}, [tabs, paneNet, paneRF]);
 			showPane(0);  /* 58q4：默认显示网络页 */
 
 			const btns = [
 				E('button', { 'class': 'btn', click: ui.hideModal }, T('取消', 'Cancel')),
-				E('button', { 'class': 'btn cbi-button-positive important', click: ui.createHandlerFn(self, 'doPerApSave', [sn, f]) }, T('保存并下发', 'Dispatch'))
+				E('button', { 'class': 'btn cbi-button-positive important', click: ui.createHandlerFn(self, 'doPerApSave', [sn, f, tpl]) }, T('保存并下发', 'Dispatch'))
 			];
 			if (count > 0)
 				btns.unshift(E('button', { 'class': 'btn cbi-button-negative', click: ui.createHandlerFn(self, 'doPerApClear', [sn]) }, T('恢复模板', 'Restore template')));
@@ -402,26 +366,23 @@ return view.extend({
 	},
 
 	doPerApSave(params, ev) {
-		const sn = params[0], f = params[1];
-		const ov = { radio: {}, ssid: {} };
+		const sn = params[0], f = params[1], tpl = params[2] || {};
+		const ov = { radio: {} };
+		const tplR = {};
+		for (const r of (tpl.radio || [])) tplR[r.band] = r;
 		const p = (v, def) => { const n = parseInt(v, 10); return (n >= 1 && n <= 100) ? n : def; };
 		for (const band of ['2g', '5g']) {
-			if (!f['ov' + band].checked) continue;
 			const proto = f['proto' + band].value, bw = f['bw' + band].value;
 			const legacy = (band == '2g' && proto == '11g') || (band == '5g' && proto == '11a');
 			const r = { channel: String(f['chan' + band].value || 'auto'), txpower: String(p(f['pwr' + band].value, 100)) };
 			if (!legacy) { r.hwmode = band == '2g' ? '11g' : '11a'; r.htmode = (proto == '11ax' ? 'HE' : (proto == '11ac' ? 'VHT' : 'HT')) + bw; }
-			ov.radio[band] = r;
-		}
-		for (const role of ['main', 'guest', 'iot']) {
-			if (f['ovssid_' + role].checked) {
-				const v = String(f['ssid_' + role].value || '').trim();
-				if (v) ov.ssid[role] = { ssid: v };
-			}
+			/* P1 定案修订（§2.5）：与模板等值的字段/频段不进覆盖（所见即所得，零无意义差异） */
+			const t = tplR[band] || {};
+			const diff = Object.keys(r).some(k => String(t[k] != null ? t[k] : '') !== String(r[k]));
+			if (diff) ov.radio[band] = r;
 		}
 		if (!Object.keys(ov.radio).length) delete ov.radio;
-		if (!Object.keys(ov.ssid).length) delete ov.ssid;
-		const hasOv = ov.radio || ov.ssid;
+		const hasOv = ov.radio;
 		const dhcpMode = f.netMode.value == T('自动获取', 'DHCP');
 		const lanPl = dhcpMode ? null : { mode: 'static', ipaddr: f.lanIp.value.trim(), netmask: f.lanMask.value.trim() || '255.255.255.0',
 			gateway: f.lanGw.value.trim(), dns1: f.lanDns1.value.trim(), dns2: f.lanDns2.value.trim() };

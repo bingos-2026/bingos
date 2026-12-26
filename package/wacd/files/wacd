@@ -602,14 +602,15 @@ local function per_ap_count(ov)
 end
 
 -- 按 AP 合并出该台专属下发载荷；返回 (payload, has_override, override_field_count)
--- radio 覆盖按 band 键（{2g={channel=..}}）映射进模板 radio[]，ssid 覆盖按 role 键映射进
--- wlan[]；其余域（roaming/network/…）通用递归合并
+-- radio 覆盖按 band 键（{2g={channel=..}}）映射进模板 radio[]；其余域（roaming/network/…）
+-- 通用递归合并。P1 定案修订（§2.5）：per-AP 覆盖不含 SSID/密码（全局模板下发），ssid 键一律忽略
 local function merge_for(sn, template)
 	local prof = dup(template)
 	prof.desired_hash = nil
 	local rec = per_ap_load(sn)
 	local ov = rec and rec.overrides or nil
 	if ov then
+		ov.ssid = nil  -- SSID 覆盖已移除：旧数据/误传一律丢弃，回模板值
 		if type(ov.radio) == "table" then
 			for band, fields in pairs(ov.radio) do
 				if type(fields) == "table" then
@@ -619,16 +620,6 @@ local function merge_for(sn, template)
 				end
 			end
 			ov.radio = nil
-		end
-		if type(ov.ssid) == "table" then
-			for role, fields in pairs(ov.ssid) do
-				if type(fields) == "table" then
-					for _, w in ipairs(prof.wlan or {}) do
-						if w.role == role then deep_merge(w, fields) end
-					end
-				end
-			end
-			ov.ssid = nil
 		end
 		deep_merge(prof, ov)
 	end
@@ -961,6 +952,34 @@ end
 local conn = ubus.connect()
 if not conn then log("ubus connect failed"); os.exit(1) end
 
+-- P1 定案修订（§2.5）：保存前剔除与模板等值的字段（减少无意义差异标记）；
+-- SSID 键不进 per-AP 覆盖（全局模板下发）
+local function per_ap_prune(ov)
+	local tpl_ok, tpl = pcall(wifi_profile)
+	if not tpl_ok then return ov end
+	if type(ov.ssid) == "table" then ov.ssid = nil end
+	if type(ov.radio) == "table" then
+		local tplR = {}
+		for _, r in ipairs(tpl.radio or {}) do tplR[r.band] = r end
+		for band, fields in pairs(ov.radio) do
+			if type(fields) == "table" then
+				local t = tplR[band] or {}
+				for k, v in pairs(fields) do
+					if tostring(t[k]) == tostring(v) then fields[k] = nil end
+				end
+				if next(fields) == nil then ov.radio[band] = nil end
+			end
+		end
+		if next(ov.radio) == nil then ov.radio = nil end
+	end
+	return ov
+end
+
+local function per_ap_empty(ov)
+	for _, v in pairs(ov) do return false end
+	return true
+end
+
 local methods = {
 	status = {
 		function(req)
@@ -1197,11 +1216,18 @@ local methods = {
 						conn:reply(req, { code = "bad_arg", note = "overrides required (json object)" })
 						return
 					end
-					if not per_ap_store(sn, mp) then
-						conn:reply(req, { code = "store_failed", note = "cannot write per-ap file" })
-						return
+					mp = per_ap_prune(mp)
+					if per_ap_empty(mp) then
+						-- 与模板完全一致=无差异：删覆盖文件回模板（所见即所得）
+						per_ap_delete(sn)
+						log("per-ap set for " .. sn .. " pruned to empty -> back to template")
+					else
+						if not per_ap_store(sn, mp) then
+							conn:reply(req, { code = "store_failed", note = "cannot write per-ap file" })
+							return
+						end
+						log("per-ap overrides set for " .. sn .. " (" .. per_ap_count(mp) .. " fields)")
 					end
-					log("per-ap overrides set for " .. sn .. " (" .. per_ap_count(mp) .. " fields)")
 				else
 					per_ap_delete(sn)
 					log("per-ap overrides cleared for " .. sn .. " -> back to template")
