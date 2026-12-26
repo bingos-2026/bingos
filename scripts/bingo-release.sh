@@ -77,6 +77,21 @@ DIRTY=$(git status -s | grep -v '^??' | grep -v bingo-pack-stamp | head -3)
 [ "$LINE" = WAC ] && OTHER_AHEAD=$(git rev-list --count bingos/$OTHER..$OTHER 2>/dev/null || echo "?") && \
   echo "  ℹ 其它线 $OTHER 未推提交: $OTHER_AHEAD"
 
+# ── 1b. 标准化 .config（每线独立维护，防手工残留）──────────
+CFG=scripts/configs/$DEV-$LINE.config
+[ -f "$CFG" ] || { echo "缺标准 config: $CFG（先从对应分支导出）"; exit 1; }
+# 以分支 git 内 .config 刷新归档（保持归档=分支现状），再从归档恢复构建树
+git show "$BRANCH":.config > "$CFG"
+cp "$CFG" .config
+make defconfig > /dev/null 2>&1
+ok "标准化 .config=$CFG ($(wc -l < $CFG) 行)"
+# config 层面线校验
+case "$LINE" in
+  WAC) grep -q 'CONFIG_PACKAGE_wacd=y' .config && ok "config 含 wacd" || bad "WAC config 缺 wacd" ;;
+  WAP|WR) grep -q 'CONFIG_PACKAGE_wacd=y' .config && bad "$LINE config 不应含 wacd" || ok "$LINE config 无 wacd ✓" ;;
+  GW) grep -q 'CONFIG_PACKAGE_wacd=y' .config && ok "config 含 wacd" || bad "GW config 缺 wacd" ;;
+esac
+
 # ── 2. 三包全量编译（防 ipk 缓存互踩——铁律）───────────────
 echo "== 全量编译（$PKGS，含另一线同名包做缓存覆盖对冲）=="
 CLEAN=""; COMPILE=""
