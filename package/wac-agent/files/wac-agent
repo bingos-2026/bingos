@@ -148,6 +148,9 @@ local function canonical_cfg(c)
 				"hidden="     .. tostring(s.hidden or "0"),
 				"disabled="   .. tostring(s.disabled or "0"),
 				"vlan="       .. tostring(s.vlan_id or s.network or ""),
+				-- P2 漫游域口径同步：11r/11k 落在 iface 节，进 canonical hash（旧 applied 缓存失配 → 首次 apply 一次，可接受）
+				"r="          .. tostring(c:get("wireless", s[".name"], "ieee80211r") or "0"),
+				"k="          .. tostring(c:get("wireless", s[".name"], "ieee80211k") or "0"),
 			})
 		end
 	end)
@@ -505,11 +508,24 @@ local function apply_config(cfg)
 			if w.vlan_id then cursor:set("wireless", name, "vlan_id", tostring(w.vlan_id)) end
 			cursor:set("wireless", name, "managed", "1")
 			created[name] = w
-		else
+			else
 			res.code = "partial"; res.reason = "no_device_band_" .. tostring(w.band or w.radio)
-		end
-	end
-	-- key_ver 单独存（不落 wireless 配置；不进 wireless、进 hash）
+			end
+			end
+			-- P2 漫游域：11r/11k 写到每个受管 AP 口（uci ieee80211r→dat FtSupport、ieee80211k→RRMEnable，
+			-- mtwifi_cfg 源码仅此两条映射；ft_over_ds/ft_psk_generate_local/roaming_trigger 无映射不透传）
+			if type(cfg.roaming) == "table" then
+			local r11 = cfg.roaming.ieee80211r
+			local k11 = cfg.roaming.ieee80211k
+			local nifs = 0
+			for name in pairs(created) do
+				cursor:set("wireless", name, "ieee80211r", (r11 and r11.enabled) and "1" or "0")
+				cursor:set("wireless", name, "ieee80211k", (k11 and k11.enabled) and "1" or "0")
+				nifs = nifs + 1
+			end
+			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " -> " .. nifs .. " iface(s)")
+			end
+			-- key_ver 单独存（不落 wireless 配置；不进 wireless、进 hash）
 	if not cursor:get("wac-agent", "keyver") then cursor:set("wac-agent", "keyver", "wlankeyver") end
 	for name, w in pairs(created) do cursor:set("wac-agent", "keyver", name, tostring(w.key_ver or 0)) end
 	cursor:commit("wireless"); cursor:commit("wac-agent")

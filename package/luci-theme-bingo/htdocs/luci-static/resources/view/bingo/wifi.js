@@ -146,12 +146,23 @@ return view.extend({
 			const r0 = uci.sections('wireless', 'wifi-device')[0];
 			const gs = uci.get('wireless', SEC2) || uci.get('wireless', SEC5) || {};
 			const is = uci.get('wireless', IOT) || {};
+			/* P2 漫游域（WAP 线无 wacd）：值读本机 AP 口 uci；被 WAC 管理时整页已被管锁锁定，
+			 * 实际值由 WAC 下发到各 AP 口 */
+			const roamFallback = key => {
+				for (const i of uci.sections('wireless', 'wifi-iface'))
+					if (i.mode == 'ap' && i[key] != null) return i[key] == '1';
+				return false;
+			};
 			return {
 				mt: uci.sections('wireless', 'wifi-device').some(r => r.type == 'mtwifi'),
 				bands: bands,
 				country: (r0 && r0.country) || 'CN',
 				iotOn: !!uci.get('wireless', IOT),
 				merge: !!(sid2 && sid5 && sid5.on && sid2.on && sid2.ssid && sid2.ssid === sid5.ssid && sid2.key === sid5.key),
+				roaming: {
+					r: roamFallback('ieee80211r'),
+					k: roamFallback('ieee80211k')
+				},
 				guest: { on: !!(uci.get('wireless', SEC2) || uci.get('wireless', SEC5)), ssid: gs.ssid || GUEST_DEF.ssid, key: gs.key || GUEST_DEF.key, hidden: gs.hidden == '1' },
 				iot: { on: !!uci.get('wireless', IOT), ssid: is.ssid || IOT_DEF.ssid, key: is.key || IOT_DEF.key, hidden: is.hidden == '1' }
 			};
@@ -345,8 +356,19 @@ return view.extend({
 			]);
 			return E('div', { 'class': 'wifi-tabpane' }, [ c ]);
 		};
-		const tabRoam = phPane(T('漫游（即将推出）', 'Roaming (Coming soon)'),
-			T('802.11r/k/v 快速漫游设置将在后续版本提供。', '802.11r/k/v fast roaming settings will arrive in a later release.'));
+		/* P2 漫游 tab：11r/11k 开关（mtwifi 透传面实锤仅这两键；11v/bss_transition 无 dat 映射不提供）。
+		 * WAP 线无 wacd：保存仅写本机 AP 口（uci ieee80211r/ieee80211k）；被 WAC 管理时被管锁禁保存，
+		 * 漫游由 WAC 全局漫游域下发（wacd.roaming → sync 链 → agent 落到各 AP 口）。 */
+		const roamR = mkSwitch(data.roaming.r);
+		const roamK = mkSwitch(data.roaming.k);
+		const roamCard = E('section', { 'class': 'td-card td-sect' }, [
+			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('快速漫游', 'Fast roaming')])]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11r 快速漫游', '802.11r fast roaming')]), roamR.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11k 射频资源测量', '802.11k radio resource measurement')]), roamK.btn]),
+			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('开启并保存后应用于本机。少数旧终端可能与 802.11r 不兼容，出现无法连接时先关闭重试。', 'Applied to this device on save. A few legacy clients are incompatible with 802.11r — turn it off if they fail to connect.')])
+		]);
+		self._ctx.roamR = roamR; self._ctx.roamK = roamK;
+		const tabRoam = E('div', { 'class': 'wifi-tabpane' }, [roamCard]);
 		const tabVlan = phPane(T('SSID→VLAN 映射（即将推出）', 'SSID to VLAN Mapping (Coming soon)'),
 			T('各 SSID 的业务 VLAN 绑定将在后续版本提供。', 'Per-SSID service VLAN binding will arrive in a later release.'));
 
@@ -584,7 +606,14 @@ return view.extend({
 				uci.remove('firewall', 'fwd_guest');
 			}
 
-			return uci.save().then(() => uci.apply(120, false)).then(() => {
+			/* ---- 漫游：仅写本机 AP 口（WAP 线无 wacd，无全局漫游域/sync 链） ---- */
+		for (const i of uci.sections('wireless', 'wifi-iface')) {
+			if (i.mode != 'ap') continue;
+			uci.set('wireless', i['.name'], 'ieee80211r', ctx.roamR.get() ? '1' : '0');
+			uci.set('wireless', i['.name'], 'ieee80211k', ctx.roamK.get() ? '1' : '0');
+		}
+
+		return uci.save().then(() => uci.apply(120, false)).then(() => {
 				if (guestOn) {
 					/* fw4 reload 不回收已删 zone 的 nft 链；netifd 同批 apply 可能禁掉 guest 接口 */
 					window.setTimeout(() => { L.resolveDefault(callExec('/etc/init.d/firewall', ['restart']), null); }, 15000);
