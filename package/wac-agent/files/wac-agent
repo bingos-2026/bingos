@@ -568,6 +568,13 @@ local function apply_config(cfg)
 	if not cfg.desired_hash or cfg.desired_hash == "" then
 		cfg.desired_hash = applied_hash()
 	end
+	-- P1（hash 口径对齐，WAC 线 r25 同步）：AC 侧 desired_hash 是合并后 JSON 的 sha256，与
+	-- applied_hash（落地 uci canonical 串）算法不同，直接比对恒 false 只能靠 applied_stable
+	-- 兜底防抖；apply 成功后以落地实态回写 desired_hash，自愈防抖的 hash_match 判据直接可用
+	-- （外部 uci 漂移仍会改变 applied_hash 被检出）。回滚/失败不回写，保留 AC 基线触发重推。
+	if res.code == "ok" then
+		cfg.desired_hash = applied_hash()
+	end
 	writef(DIR .. "/desired.json", cjson.encode(cfg))
 	applying = false
 	return res
