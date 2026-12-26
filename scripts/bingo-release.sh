@@ -131,24 +131,30 @@ case "$LINE" in
     ;;
   WR|GW) grep -q '^wac-agent ' "$MF" && bad "$LINE 镜像不应含 wac-agent" || ok "$LINE 无 wac-agent ✓" ;;
 esac
-grep -q '^luci-theme-bingo 1\.0\.21-r' "$MF" && ok "主题版本 r 格式 ✓" || bad "主题版本异常"
+grep -q '^luci-theme-bingo - 1\.0\.21-r' "$MF" && ok "主题版本 r 格式 ✓" || bad "主题版本异常"
 
 # ── 5. ipk 变体解剖（主题串+出厂 config）──────────────────
 CHK=$(mktemp -d)
 IPKT=$(ls -t $IPKG/luci-theme-bingo_*.ipk | head -1)
 tar xzf "$IPKT" -C "$CHK" 2>/dev/null || tar xf "$IPKT" -C "$CHK"
-VAR=$(grep -raoE 'Bingo_W[A-Z]+-r[0-9]+' "$CHK" 2>/dev/null | head -1)
+mkdir -p "$CHK/d" && tar xzf "$CHK/data.tar.gz" -C "$CHK/d" 2>/dev/null || tar xf "$CHK/data.tar.gz" -C "$CHK/d"
+VAR=$(grep -raoE 'Bingo_W[A-Z]+-[V0-9a-z.-]+' "$CHK/d" 2>/dev/null | head -1)
 case "$LINE" in
   WAC|WAP)
-    echo "$VAR" | grep -q "$THEME_VAR" && ok "主题变体=$THEME_VAR ($VAR)" || bad "主题变体错: $VAR（应为 $THEME_VAR——缓存互踩！）" ;;
+        TREL=$(grep -oE 'r[0-9]+' package/luci-theme-bingo/Makefile | head -1 | tr -d r)
+    PREL=$(echo "$VAR" | grep -oE 'r[0-9]+' | tail -1 | tr -d r)
+    echo "$VAR" | grep -q "$THEME_VAR" && [ "$PREL" = "$TREL" ] && ok "主题变体=$THEME_VAR $VAR（r=$PREL 与 Makefile 一致）" || bad "主题变体错: $VAR（应为 $THEME_VAR-r$TREL——缓存互踩或版本未bump！）" ;;
   WR|GW) echo "  ℹ 主题变体 $VAR（$LINE 线变体分支待建时以 ${THEME_VAR} 为准）" ;;
 esac
 if [ "$WACD_ON" = 1 ]; then
   rm -rf $CHK && mkdir -p $CHK && tar xzf $(ls -t $IPKG/wacd_*.ipk | head -1) -C $CHK 2>/dev/null || tar xf $(ls -t $IPKG/wacd_*.ipk | head -1) -C $CHK
-  grep -aq "option enabled '1'" $CHK/etc/config/wacd && ok "wacd 出厂 config enabled=1" || bad "wacd config enabled≠1（出厂数据缺失）"
-  [ -f $CHK/usr/sbin/wacd ] && ok "wacd 二进制在 ipk 内" || bad "ipk 缺 wacd 二进制"
+  mkdir -p $CHK/d && tar xzf $CHK/data.tar.gz -C $CHK/d 2>/dev/null || tar xf $CHK/data.tar.gz -C $CHK/d
+  grep -aq "option enabled '1'" $CHK/d/etc/config/wacd && ok "wacd 出厂 config enabled=1" || bad "wacd config enabled≠1（出厂数据缺失）"
+  [ -f $CHK/d/usr/sbin/wacd ] && ok "wacd 二进制在 ipk 内" || bad "ipk 缺 wacd 二进制"
 fi
 rm -rf $CHK
+
+[ "$FAIL" = 1 ] && { echo "=== 门禁红灯，中止 ==="; exit 1; }
 
 # ── 6. 打包出镜像 ─────────────────────────────────────────
 DISTRIB_TS=$(grep DISTRIB_DESCRIPTION $ROOTD/etc/openwrt_release | grep -oE 'V[0-9]+')
