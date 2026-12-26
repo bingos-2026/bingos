@@ -469,8 +469,11 @@ local function apply_config(cfg)
 	-- 58q13：wipe 全部非 fallback 口（出厂遗留+旧受管+STA/WDS 客户端口），出厂主口
 	-- 原位复用为受管主人口（改 SSID 不换 section 名、不新增接口），访客/物联网按
 	-- profile 顺序追加为每 band 第 2/3 口（mtwifi 槽位 ra1/rax1、ra2/rax2）
-	if cfg.wlan ~= nil then
+	-- r24 修：main_by_band 必须声明在两个 cfg.wlan 门块之外的函数作用域——原声明在
+	-- 第一个门块内，第二个门块（508 行重建段）里引用成全局 nil → apply 带 wlan 即崩
+	-- （attempt to index global 'main_by_band'，procd crash loop 实锤）
 	local main_by_band = {}
+	if cfg.wlan ~= nil then
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if (s.mode or "ap") == "ap" and not s.fallback then
 			local b = radio_band(s.device or "")
