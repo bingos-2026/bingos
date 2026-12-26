@@ -633,6 +633,17 @@ local broker = nil
 local backoff = 2
 local last_gw_try = 0
 local disconn_since = nil
+-- r12 订阅保活/自愈（QA 观察项①：长跑后 broker 侧订阅静默丢失，连接在但 cmd 收不到，
+-- agent restart 才恢复）——机制对齐 wacd r37/r66：
+-- ① ON_CONNECT 置 last_sub_ts=0 → 下一 tick 立即幂等重订（broker 重启/clean session 丢订阅态）；
+-- ② 每 60s 幂等重发 SUBSCRIBE（重复订阅无害）；
+-- ③ 自echo探针：pub 到自身 subprobe topic，5s 内未自收回 = 订阅静默丢失 → 立即重订并记日志。
+-- 应用层自愈，不依赖 agent restart。防抖/排 queue/日志独立化行为不动。
+local probe_topic = base_t .. "/" .. sn .. "/subprobe" -- 自echo探针 topic（per-AP ACL pattern 覆盖）
+local last_sub_ts = 0      -- 上次（重）订阅时间
+local probe_last = 0       -- 上次探针发出时间
+local probe_pending = nil  -- 待自收探针的发出时刻（nil=无在途探针）
+local probe_miss = 0       -- 连续探针未自收计数（连续丢失=订阅真丢）
 local event_last = {}
 local reboot_reason = (readf(DIR .. "/last_reboot_reason") or "normal"):match("^(%S+)")
 
@@ -895,6 +906,13 @@ end
 
 client.ON_MESSAGE = function(mid, topic, payload, qos, retain)
 	-- lua-mosquitto 0.4.1 绑定实参：mid, topic, payload, qos, retain（源码 ctx_on_message）
+	if topic == probe_topic then
+		-- r12 探针自收回 = 订阅在（顺带把保活计时清零，避免与重订重复）
+		probe_pending = nil
+		probe_miss = 0
+		last_sub_ts = os.time()
+		return
+	end
 	if topic == base_t .. "/" .. sn .. "/cmd" then
 		local okh, err = pcall(handle_cmd, topic, payload)
 		if not okh then event("handler_error", tostring(err)) end
@@ -911,6 +929,7 @@ client.ON_CONNECT = function(success, rc, str)
 		clear_window()          -- hello 恢复即出窗（§6.4 事件驱动，窗口标志同步清）
 		fallback_clear()
 		client:subscribe(base_t .. "/" .. sn .. "/cmd", 1)
+		last_sub_ts = 0  -- r12：令下一 tick 立即补一次幂等重订（wacd r37 同款，重连订阅态可能丢失）
 		pub(base_t .. "/" .. sn .. "/hello", hello_payload())
 		if reboot_reason and reboot_reason ~= "normal" then
 			os.execute("rm -f " .. DIR .. "/last_reboot_reason")
@@ -1066,6 +1085,28 @@ local function tick()
 		if os.time() - (last_hello or 0) >= 30 then
 			last_hello = os.time()
 			pub(base_t .. "/" .. sn .. "/hello", hello_payload())
+		end
+		-- r12 订阅保活/自愈（QA 观察项①）：连接在但 broker 侧订阅静默丢失时 cmd 永远收不到
+		if os.time() - (last_sub_ts or 0) >= 60 then
+			last_sub_ts = os.time()
+			-- ① 每 60s 幂等重发 SUBSCRIBE（cmd QoS1 + 探针 QoS0，重复订阅无害；wacd r37/r66 同款）
+			pcall(function()
+				client:subscribe(base_t .. "/" .. sn .. "/cmd", 1)
+				client:subscribe(probe_topic, 0)
+			end)
+		end
+		if os.time() - (probe_last or 0) >= 30 then
+			-- ② 自echo探针：pub 到自身 subprobe topic，靠 ON_MESSAGE 自收回验证订阅在
+			probe_last = os.time()
+			probe_pending = os.time()
+			pub(probe_topic, { ts = os.time() }, false, 0)
+		end
+		if probe_pending and os.time() - probe_pending >= 5 then
+			-- ③ 探针 5s 未自收回 = 订阅静默丢失 → 立即重订（应用层自愈，不靠 restart）
+			probe_pending = nil
+			probe_miss = probe_miss + 1
+			log("sub keepalive: probe miss x" .. probe_miss .. " -> resubscribe")
+			last_sub_ts = 0
 		end
 		clients_report(false)
 		-- 托管硬锁：managed 且 desired 存在时自愈漂移（60s 比对 + 5min 限速）
