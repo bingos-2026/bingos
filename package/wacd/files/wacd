@@ -517,10 +517,12 @@ local function wifi_profile()
 	-- 透传面实锤（mtwifi_cfg 源码 20261226）：仅 ieee80211r→dat FtSupport、ieee80211k→RRMEnable
 	-- 两条映射存在；ft_over_ds/ft_psk_generate_local/roaming_trigger(rssi/band_steering) 均无 dat
 	-- 映射（uci 写了不生效）——不进下发载荷。默认关（0）= 现网行为，升级后不隐式改 AP。
-	local roam = cursor:get("wacd", "roaming")
+	-- cursor:get(conf, sec) 返回的是 section type 字符串非选项表（真机实锤）——逐选项读取
+	local roam_r = cursor:get("wacd", "roaming", "ieee80211r")
+	local roam_k = cursor:get("wacd", "roaming", "ieee80211k")
 	prof.roaming = {
-		ieee80211r = { enabled = ((roam and (roam.ieee80211r or "0") == "1") or false) and true or false },
-		ieee80211k = { enabled = ((roam and (roam.ieee80211k or "0") == "1") or false) and true or false },
+		ieee80211r = { enabled = roam_r == "1" },
+		ieee80211k = { enabled = roam_k == "1" },
 	}
 	local raw = cjson.encode(prof)
 	prof.desired_hash = sha256(raw)
