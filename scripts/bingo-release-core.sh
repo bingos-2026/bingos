@@ -99,6 +99,8 @@ for p in $PKGS; do CLEAN="$CLEAN package/$p/clean"; COMPILE="$COMPILE package/$p
 # 对冲：把另一线的同名包也 clean+compile 一遍，保证缓存里没有上一线残留
 if [ "$WACD_ON" = 1 ]; then OTHER_PKGS="luci-theme-bingo"; else OTHER_PKGS=""; fi
 for p in $OTHER_PKGS; do CLEAN="$CLEAN package/$p/clean"; done
+# 主题 build_dir 强制清理（防 build_dir 陈旧串打进 ipk——r165 陈旧串实锤）
+rm -rf build_dir/target-aarch64_cortex-a53_musl/luci-theme-bingo
 # 注意：同分支下同名包只此一份——真正的对冲是下面第 4 步 ipk 解剖门禁
 make $CLEAN $COMPILE -j4 > /tmp/release-build.log 2>&1 || { echo "编译失败，见 /tmp/release-build.log"; exit 1; }
 ok "三包编译完成"
