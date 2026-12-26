@@ -9,7 +9,7 @@
 	"下发 wacd 管理命令": {
 		"write": {
 			"ubus": {
-				"wacd": [ "adopt", "send", "send_all", "selfheal", "rename", "sync" ]
+				"wacd": [ "adopt", "send", "send_all", "selfheal", "rename", "sync", "per_ap" ]
 			}
 		}
 	}

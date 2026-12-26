@@ -6,8 +6,8 @@
 'require bingo.common as td';
 
 /* AP 管理页 —— Wi-Fi 组首个子页（WAC 线专属，55f/WiFi 组改造）。
- * AC 集中管理所有被管 AP 的 Wi-Fi：台账（wacd.aps）+ 单机 Wi-Fi 下发（wacd.adopt，
- * payload 与 adopt 契约同构 radio+wlan）+ 漂移检查（wacd.check）+ 一键自愈（wacd.selfheal）。
+ * AC 集中管理所有被管 AP 的 Wi-Fi：台账（wacd.aps，含 per_ap 覆盖计数）+ 单 AP 配置弹层
+ * （射频/SSID 走 wacd.per_ap 覆盖、管理 IP 走 wacd.adopt payload.lan）。
  * 页面读 wacd ubus 对象走 rpcd，授权靠 package/wacd/files/usr/share/rpcd/acl.d/wacd.json（57f）。
  * adopt/check/selfheal 均为异步：ubus 立即回执，落地结果看台账刷新与 logread（config 慢命令 150s 窗）。
  * 心得：改 Wi-Fi 后等 ≥15s 再刷新台账；mtwifi 下发生效链见 wr3000k-v2-wifi-debug。 */
@@ -21,6 +21,8 @@ const callAdopt  = rpc.declare({ object: 'wacd', method: 'adopt', params: ['sn',
 /* 58q9：改名/重启/复位（reboot=整机重启；reset=解除纳管+无线恢复出厂+重启，agent 语义） */
 const callRename = rpc.declare({ object: 'wacd', method: 'rename', params: ['sn', 'name'], expect: { '': {} } });
 const callSend   = rpc.declare({ object: 'wacd', method: 'send', params: ['sn', 'payload', 'cmd'], expect: { '': {} } });
+/* P1：单 AP 覆盖管理（overrides 为 JSON 字符串；rpc 传对象时 wacd 侧两形态兼容） */
+const callPerAp  = rpc.declare({ object: 'wacd', method: 'per_ap', params: ['sn', 'op', 'overrides'], expect: { '': {} } });
 
 /* drift → 展示文案 */
 function driftLabel(d) {
@@ -39,22 +41,6 @@ function fmtUp(s) {
 	if (!s || s < 60) return T('--', '--');
 	const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
 	return (d ? d + T('天', 'd') + ' ' : '') + (h ? h + T('小时', 'h') + ' ' : '') + m + T('分钟', 'min');
-}
-/* 58j：协议+带宽 → mtwifi hwmode+htmode 组合（agent r9 起支持 hwmode 下发） */
-function buildPayload(b) {
-	const ht = (base, bw) => base + bw;   // HE/HT/VHT + 20/40/80/160
-	const mk = (band, proto, bw, legacy) => {
-		const r = { band: band, channel: b['chan' + band] || 'auto', txpower: b['pwr' + band] || '100' };
-		if (legacy) return r;                       // 纯 legacy（11g/11a）：删 htmode，hwmode 保持基础
-		r.hwmode = band == '2g' ? '11g' : '11a';
-		r.htmode = ht(proto == '11ax' ? 'HE' : (proto == '11ac' ? 'VHT' : 'HT'), bw);
-		return r;
-	};
-	const p2 = b['proto2g'], p5 = b['proto5g'];
-	return JSON.stringify({ radio: [
-		mk('2g', p2, b['bw2g'] || '20', p2 == '11g'),
-		mk('5g', p5, b['bw5g'] || '80', p5 == '11a')
-	] });   // 58j：wlan 不传 → agent 纯射频调整，受管 SSID 保持不动
 }
 
 return view.extend({
@@ -158,14 +144,19 @@ return view.extend({
 		/* 58q9：序号列（跨页连续：全局行号） */
 		tr.appendChild(E('td', { 'class': 'apm-idx-col td-mute' }, String(idx)));
 		/* 58q9：名称可修改——名称文本 + ✎ 改名按钮（wacd.rename 别名持久化） */
-		const nameTd = E('td', { title: a.sn || '' }, [
+		/* P1：per-AP 覆盖徽标——有单独设置项的 AP 名称旁标「差异 N」（aps.per_ap 计数） */
+		const nameChildren = [
 			E('span', {}, a.name || a.sn || '--'),
 			E('button', {
 				'class': 'btn small apm-rename', 'style': 'margin-left:6px;padding:0 6px',
 				title: T('修改名称', 'Rename'),
 				click: ui.createHandlerFn(self, 'openRename', [a.sn, a.name || ''])
 			}, '✎')
-		]);
+		];
+		if (a.per_ap && a.per_ap > 0)
+			nameChildren.push(E('span', { 'class': 'td-tag', 'style': 'margin-left:6px', title: T('该 AP 有单独设置的配置项', 'This AP has per-AP overrides') },
+				T('差异', 'Diff') + ' ' + a.per_ap));
+		const nameTd = E('td', { title: a.sn || '' }, nameChildren);
 		tr.appendChild(nameTd);
 		/* 58g：SSID 列已去掉——SSID 详情在「配置 Wi-Fi」弹层与 Wi-Fi 配置页体现 */
 		tr.appendChild(E('td', {}, a.clients != null ? String(a.clients) : '--'));
@@ -178,7 +169,7 @@ return view.extend({
 		tr.appendChild(E('td', {}, fmtUp(a.uptime)));
 		const ops = E('td', {});
 		if (!a.self) {
-			const btn = E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'openCfg', a.sn) }, T('配置', 'Configure'));
+			const btn = E('button', { 'class': 'btn cbi-button', click: ui.createHandlerFn(self, 'openPerAp', a.sn) }, T('单独配置', 'Configure'));
 			ops.appendChild(btn);
 		} else {
 			/* 58o：本机 AP——配置走「主人网络/射频设置」页，不下发 adopt */
@@ -260,129 +251,206 @@ return view.extend({
 	/* 58d：doCheck/doSelfheal 已删——漂移检查与自愈由 wacd 周期自动化（tick 每 300s 扫描、600s 防抖），
 	 * 用户不参与；台账 drift 列保留展示（信息可见） */
 
-	/* 单 AP 配置弹层（58j 定案：仅射频高级配置——协议/带宽/信道/功率，SSID 由 Wi-Fi 配置页管） */
-	openCfg(sn, ev) {
+	/* P1（配置模板与 Per-AP 差异下发方案 §5）：单 AP 配置弹层——射频/SSID 走 per-AP 覆盖
+	 * （wacd.per_ap set/clear，仅该 AP 生效，其余 AP 零下发），字段默认「跟随模板」灰显模板值、
+	 * 勾选「单独设置」后可改；「恢复模板」删除该 AP 覆盖回到模板值。网络（管理 IP）沿用 58q 的
+	 * lan 下发通道（payload.lan，per-AP 语义本就如此）。 */
+	openPerAp(sn, ev) {
 		const row = this._rows[sn];
 		if (row && !row.data.online)
 			ui.addNotification(null, E('p', {}, T('该 AP 当前离线，配置将在其上线后由补推/自愈链路送达。', 'AP offline; config will arrive via queue/self-heal.')), 'warning');
-
 		const data = (row && row.data) || {};
 		const lan = data.lan || {};
-		/* 58q4：射频预填——AP 上报现态（htmode 反解 proto/bw） */
-		const rf = {};
-		for (const r of (data.rf || [])) rf[r.band] = r;
-		const unHt = (ht, band) => {
-			const up = String(ht || '').toUpperCase();
-			let proto = 'HE', bw = '80';
-			if (up.indexOf('HE') == 0) { proto = 'HE'; bw = up.slice(2); }
-			else if (up.indexOf('VHT') == 0) { proto = 'VHT'; bw = up.slice(3); }
-			else if (up.indexOf('HT') == 0) { proto = 'HT'; bw = up.slice(2); }
-			else { proto = 'NOHT'; bw = '20'; }
-			return { proto: proto == 'HE' ? '11ax' : proto == 'VHT' ? '11ac' : proto == 'HT' ? '11n' : (band == '2g' ? '11g' : '11a'), bw: bw };
-		};
-		const r2g = rf['2g'] || {}, r5g = rf['5g'] || {};
-		const u2g = unHt(r2g.htmode, '2g'), u5g = unHt(r5g.htmode, '5g');
-		const mkSel = (opts, def) => E('select', { 'class': 'cbi-input-select' },
-			opts.map(c => E('option', { value: c, selected: c == def ? 'selected' : null }, c)));
-		const f = {
-			proto2g: mkSel(['11ax', '11n', '11g'], u2g.proto),
-			bw2g:    mkSel(['20', '40'], u2g.bw),
-			chan2g:  mkSel(['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13'], r2g.channel || 'auto'),
-			pwr2g:   E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: r2g.txpower || '100', placeholder: '1-100' }),
-			proto5g: mkSel(['11ax', '11ac', '11n', '11a'], u5g.proto),
-			bw5g:    mkSel(['20', '40', '80', '160'], u5g.bw),
-			chan5g:  mkSel(['auto', '36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165'], r5g.channel || 'auto'),
-			pwr5g:   E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: r5g.txpower || '100', placeholder: '1-100' })
-		};
-		const grid = (label, ...els) => E('div', { 'class': 'td-item' }, [ E('span', { 'class': 'td-k' }, label), ...els ]);
-		const bandBlock = (title, proto, bw, chan, pwr, bws) => E('div', { 'class': 'td-band' }, [
-			E('h3', {}, title),
-			grid(T('协议', 'Protocol'), proto),
-			grid(T('带宽 (MHz)', 'Bandwidth'), bw),
-			grid(T('信道', 'Channel'), chan),
-			grid(T('功率 (%)', 'TX power'), pwr)
-		]);
-		const body = E('div', {}, []);
-		/* 58q2：弹层「射频 / 网络」标签页切换 */
-		const paneRF = E('div', {}, [
-			bandBlock(T('2.4G 射频', '2.4G radio'), f.proto2g, f.bw2g, f.chan2g, f.pwr2g),
-			bandBlock(T('5G 射频', '5G radio'), f.proto5g, f.bw5g, f.chan5g, f.pwr5g),
-			E('p', { 'class': 'td-dim' }, T('功率为最大发射功率的百分比（1-100）。下发后 AP 约 15–90s 收敛，SSID 与密码保持不变。', 'Power is % of max (1-100). Converges in 15-90s; SSID/key unchanged.'))
-		]);
+		const self = this;
+		return callPerAp(sn, 'get', '').then(g => {
+			const tpl = (g && g.template) || {};
+			const ov = (g && g.overrides) || {};
+			const count = (g && g.count) || 0;
+			const tplR = {}, tplW = {};
+			for (const r of (tpl.radio || [])) tplR[r.band] = r;
+			for (const w of (tpl.wlan || [])) tplW[w.role] = w;
+			const f = {};
+			const unHt = (ht, band) => {
+				const up = String(ht || '').toUpperCase();
+				let proto = 'HE', bw = '80';
+				if (up.indexOf('HE') == 0) { proto = 'HE'; bw = up.slice(2); }
+				else if (up.indexOf('VHT') == 0) { proto = 'VHT'; bw = up.slice(3); }
+				else if (up.indexOf('HT') == 0) { proto = 'HT'; bw = up.slice(2); }
+				else { proto = 'NOHT'; bw = '20'; }
+				return { proto: proto == 'HE' ? '11ax' : proto == 'VHT' ? '11ac' : proto == 'HT' ? '11n' : (band == '2g' ? '11g' : '11a'), bw: bw };
+			};
+			const mkSel = (opts, def) => E('select', { 'class': 'cbi-input-select' },
+				opts.map(c => E('option', { value: c, selected: c == def ? 'selected' : null }, c)));
+			const grid = (label, ...els) => E('div', { 'class': 'td-item' }, [ E('span', { 'class': 'td-k' }, label), ...els ]);
+			const ovLabel = (cb) => E('label', { 'style': 'display:inline-flex;align-items:center;gap:4px;font-size:12px;margin-left:8px;white-space:nowrap' }, [cb, T('单独设置', 'Override')]);
+			const disable = (el, off) => {
+				if (off) { el.setAttribute('disabled', 'disabled'); el.style.background = '#f2f3f5'; el.style.color = '#8a8f99'; }
+				else { el.removeAttribute('disabled'); el.style.background = ''; el.style.color = ''; }
+			};
 
-		/* 58q：网络配置区——自动获取（只读显示当前 IP/掩码/网关/DNS）或手动指定 */
-		const isDhcp = (lan.proto != 'static');
-		const ro = (v) => { const e = E('input', { 'class': 'cbi-input-text', readonly: 'readonly', value: v || '--' }); e.style.background = '#f2f3f5'; e.style.color = '#8a8f99'; return e; };
-		const ed = (v, ph) => E('input', { 'class': 'cbi-input-text', value: v || '', placeholder: ph || '' });
-		f.netMode = mkSel([T('自动获取', 'DHCP'), T('手动指定', 'Static')], isDhcp ? T('自动获取', 'DHCP') : T('手动指定', 'Static'));
-		f.lanIp = isDhcp ? ro(lan.ipaddr) : ed(lan.ipaddr);
-		f.lanMask = isDhcp ? ro(lan.netmask) : ed(lan.netmask, '255.255.255.0');
-		f.lanGw = isDhcp ? ro(lan.gateway) : ed(lan.gateway);
-		f.lanDns1 = isDhcp ? ro(lan.dns1) : ed(lan.dns1);
-		f.lanDns2 = isDhcp ? ro(lan.dns2) : ed(lan.dns2);
-		const netFields = [f.lanIp, f.lanMask, f.lanGw, f.lanDns1, f.lanDns2];
-		const netBlock = E('div', { 'class': 'td-band' }, [
-			E('h3', {}, T('网络配置', 'Network')),
-			grid(T('获取方式', 'Mode'), f.netMode),
-			grid(T('IP 地址', 'IP address'), ...netFields.slice(0, 1)),
-			grid(T('子网掩码', 'Netmask'), ...netFields.slice(1, 2)),
-			grid(T('网关', 'Gateway'), ...netFields.slice(2, 3)),
-			grid(T('主 DNS', 'Primary DNS'), ...netFields.slice(3, 4)),
-			grid(T('次 DNS', 'Secondary DNS'), ...netFields.slice(4, 5)),
-			E('p', { 'class': 'td-dim' }, T('自动获取时显示当前 DHCP 获取到的地址（只读）。改错网关/IP 会触发 90s 自动回滚保护。', 'DHCP mode shows the current lease read-only. Bad static settings trigger 90s auto-rollback.'))
-		]);
-		/* 切换模式时只读/可编辑切换 */
-		f.netMode.addEventListener('change', () => {
-			const dhcp = f.netMode.value == T('自动获取', 'DHCP');
-			netFields.forEach(el => { if (dhcp) { el.setAttribute('readonly', 'readonly'); } else { el.removeAttribute('readonly'); } });
-		});
-		const paneNet = E('div', {}, [netBlock]);
-		/* tab 栏：射频 | 网络，切换 display */
-		const tabNet = E('button', { 'class': 'btn' }, T('网络', 'Network'));
-		const tabRF = E('button', { 'class': 'btn cbi-button-action important' }, T('射频', 'RF'));
-		const tabs = E('div', { 'class': 'right', style: 'margin-bottom:8px' }, [tabNet, tabRF]);
-		const showPane = (rf) => {
-			paneRF.style.display = rf ? '' : 'none';
-			paneNet.style.display = rf ? 'none' : '';
-			tabRF.className = rf ? 'btn cbi-button-action important' : 'btn';
-			tabNet.className = rf ? 'btn' : 'btn cbi-button-action important';
-		};
-		tabRF.addEventListener('click', () => showPane(true));
-		tabNet.addEventListener('click', () => showPane(false));
-		body.appendChild(tabs);
-		body.appendChild(paneRF);
-		body.appendChild(paneNet);
-		showPane(false);  /* 58q4：默认显示网络页 */
+			/* —— 射频：band 块（模板值打底，勾选后可改） —— */
+			const bandUI = (band, title, protos, bws, chans) => {
+				const t = tplR[band] || {};
+				const o = (ov.radio && ov.radio[band]) || {};
+				const cur = unHt(o.htmode || t.htmode, band);
+				const chan0 = (o.channel != null) ? String(o.channel) : String(t.channel || 'auto');
+				const pwr0 = (o.txpower != null) ? String(o.txpower) : String(t.txpower || '100');
+				const cb = E('input', { type: 'checkbox' });
+				cb.checked = !!(o.htmode || o.channel != null || o.txpower != null);
+				const selP = mkSel(protos, cur.proto), selB = mkSel(bws, cur.bw),
+					selC = mkSel(chans, chan0), inpP = E('input', { 'class': 'cbi-input-text', type: 'number', min: '1', max: '100', value: pwr0, placeholder: '1-100' });
+				const els = [selP, selB, selC, inpP];
+				const sync = () => els.forEach(el => disable(el, !cb.checked));
+				cb.addEventListener('change', sync); sync();
+				f['ov' + band] = cb; f['proto' + band] = selP; f['bw' + band] = selB; f['chan' + band] = selC; f['pwr' + band] = inpP;
+				return E('div', { 'class': 'td-band' }, [
+					E('h3', {}, [ title, ovLabel(cb) ]),
+					grid(T('协议', 'Protocol'), selP),
+					grid(T('带宽 (MHz)', 'Bandwidth'), selB),
+					grid(T('信道', 'Channel'), selC),
+					grid(T('功率 (%)', 'TX power'), inpP)
+				]);
+			};
 
-		ui.showModal(T('AP 配置', 'AP Config'), [
-			body,
-			E('div', { 'class': 'right' }, [
+			/* —— SSID：role 行（模板名打底，勾选后可改） —— */
+			const ssidUI = (role, label) => {
+				const t = tplW[role] || {};
+				const o = (ov.ssid && ov.ssid[role]) || {};
+				const cb = E('input', { type: 'checkbox' });
+				cb.checked = o.ssid != null;
+				const inp = E('input', { 'class': 'cbi-input-text', type: 'text', value: (o.ssid != null ? o.ssid : (t.ssid || '')) });
+				const sync = () => disable(inp, !cb.checked);
+				cb.addEventListener('change', sync); sync();
+				f['ovssid_' + role] = cb; f['ssid_' + role] = inp;
+				return grid(label, inp, ovLabel(cb));
+			};
+
+			const paneRF = E('div', {}, [
+				bandUI('2g', T('2.4G 射频', '2.4G radio'), ['11ax', '11n', '11g'], ['20', '40'],
+					['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13']),
+				bandUI('5g', T('5G 射频', '5G radio'), ['11ax', '11ac', '11n', '11a'], ['20', '40', '80', '160'],
+					['auto', '36', '40', '44', '48', '52', '56', '60', '64', '100', '104', '108', '112', '116', '120', '124', '128', '132', '136', '140', '149', '153', '157', '161', '165']),
+				E('p', { 'class': 'td-dim' }, T('默认跟随模板（灰显）。勾选「单独设置」后只对这一台 AP 生效，其余 AP 不受影响；功率为最大发射功率的百分比。', 'Fields follow the template by default. Tick Override to apply to this AP only; power is % of max.'))
+			]);
+
+			const paneSSID = E('div', {}, [
+				E('div', { 'class': 'td-band' }, [
+					E('h3', {}, [ T('Wi-Fi 名称（SSID）', 'Wi-Fi names') ]),
+					ssidUI('main', T('主人网络', 'Main')),
+					ssidUI('guest', T('访客网络', 'Guest')),
+					ssidUI('iot', T('物联网', 'IoT')),
+					E('p', { 'class': 'td-dim' }, T('默认跟随模板。勾选「单独设置」后该网络的名称只在这一台 AP 上改变。', 'Follows the template by default; an overridden name applies to this AP only.'))
+				])
+			]);
+
+			/* —— 网络（58q：lan 通道，per-AP 语义） —— */
+			const isDhcp = (lan.proto != 'static');
+			const ro = (v) => { const e = E('input', { 'class': 'cbi-input-text', readonly: 'readonly', value: v || '--' }); e.style.background = '#f2f3f5'; e.style.color = '#8a8f99'; return e; };
+			const ed = (v, ph) => E('input', { 'class': 'cbi-input-text', value: v || '', placeholder: ph || '' });
+			f.netMode = mkSel([T('自动获取', 'DHCP'), T('手动指定', 'Static')], isDhcp ? T('自动获取', 'DHCP') : T('手动指定', 'Static'));
+			f.lanIp = isDhcp ? ro(lan.ipaddr) : ed(lan.ipaddr);
+			f.lanMask = isDhcp ? ro(lan.netmask) : ed(lan.netmask, '255.255.255.0');
+			f.lanGw = isDhcp ? ro(lan.gateway) : ed(lan.gateway);
+			f.lanDns1 = isDhcp ? ro(lan.dns1) : ed(lan.dns1);
+			f.lanDns2 = isDhcp ? ro(lan.dns2) : ed(lan.dns2);
+			const netFields = [f.lanIp, f.lanMask, f.lanGw, f.lanDns1, f.lanDns2];
+			const netBlock = E('div', { 'class': 'td-band' }, [
+				E('h3', {}, T('网络配置', 'Network')),
+				grid(T('获取方式', 'Mode'), f.netMode),
+				grid(T('IP 地址', 'IP address'), ...netFields.slice(0, 1)),
+				grid(T('子网掩码', 'Netmask'), ...netFields.slice(1, 2)),
+				grid(T('网关', 'Gateway'), ...netFields.slice(2, 3)),
+				grid(T('主 DNS', 'Primary DNS'), ...netFields.slice(3, 4)),
+				grid(T('次 DNS', 'Secondary DNS'), ...netFields.slice(4, 5)),
+				E('p', { 'class': 'td-dim' }, T('自动获取时显示当前 DHCP 获取到的地址（只读）。改错网关/IP 会触发 90s 自动回滚保护。', 'DHCP mode shows the current lease read-only. Bad static settings trigger 90s auto-rollback.'))
+			]);
+			f.netMode.addEventListener('change', () => {
+				const dhcp = f.netMode.value == T('自动获取', 'DHCP');
+				netFields.forEach(el => { if (dhcp) { el.setAttribute('readonly', 'readonly'); } else { el.removeAttribute('readonly'); } });
+			});
+			const paneNet = E('div', {}, [netBlock]);
+
+			/* —— tab 切换（58q2 同款三页） —— */
+			const tabNet = E('button', { 'class': 'btn' }, T('网络', 'Network'));
+			const tabSSID = E('button', { 'class': 'btn' }, T('Wi-Fi 名称', 'Wi-Fi names'));
+			const tabRF = E('button', { 'class': 'btn cbi-button-action important' }, T('射频', 'RF'));
+			const tabs = E('div', { 'class': 'right', style: 'margin-bottom:8px' }, [tabNet, tabSSID, tabRF]);
+			const showPane = (idx) => {
+				paneNet.style.display = idx == 0 ? '' : 'none';
+				paneSSID.style.display = idx == 1 ? '' : 'none';
+				paneRF.style.display = idx == 2 ? '' : 'none';
+				tabNet.className = idx == 0 ? 'btn cbi-button-action important' : 'btn';
+				tabSSID.className = idx == 1 ? 'btn cbi-button-action important' : 'btn';
+				tabRF.className = idx == 2 ? 'btn cbi-button-action important' : 'btn';
+			};
+			tabNet.addEventListener('click', () => showPane(0));
+			tabSSID.addEventListener('click', () => showPane(1));
+			tabRF.addEventListener('click', () => showPane(2));
+			const body = E('div', {}, [tabs, paneNet, paneSSID, paneRF]);
+			showPane(0);  /* 58q4：默认显示网络页 */
+
+			const btns = [
 				E('button', { 'class': 'btn', click: ui.hideModal }, T('取消', 'Cancel')),
-				E('button', { 'class': 'btn cbi-button-positive important', click: ui.createHandlerFn(this, 'doAdopt', [sn, f]) }, T('保存并下发', 'Dispatch'))
-			])
-		]);
+				E('button', { 'class': 'btn cbi-button-positive important', click: ui.createHandlerFn(self, 'doPerApSave', [sn, f]) }, T('保存并下发', 'Dispatch'))
+			];
+			if (count > 0)
+				btns.unshift(E('button', { 'class': 'btn cbi-button-negative', click: ui.createHandlerFn(self, 'doPerApClear', [sn]) }, T('恢复模板', 'Restore template')));
+			ui.showModal(T('AP 单独配置', 'Per-AP Config') + (count > 0 ? T('（已单独设置 %s 项）', ' (%d override(s))').format(count) : ''), [body, E('div', { 'class': 'right' }, btns)]);
+		}).catch(e => {
+			ui.addNotification(null, E('p', {}, T('读取单 AP 配置失败：', 'Failed to load per-AP config: ') + (e && e.message || e)), 'error');
+		});
 	},
 
-	doAdopt(sn, f, ev) {
-		const b = { proto2g: f.proto2g.value, bw2g: f.bw2g.value, chan2g: f.chan2g.value, pwr2g: f.pwr2g.value,
-		            proto5g: f.proto5g.value, bw5g: f.bw5g.value, chan5g: f.chan5g.value, pwr5g: f.pwr5g.value };
+	doPerApSave(params, ev) {
+		const sn = params[0], f = params[1];
+		const ov = { radio: {}, ssid: {} };
 		const p = (v, def) => { const n = parseInt(v, 10); return (n >= 1 && n <= 100) ? n : def; };
-		b.pwr2g = p(b.pwr2g, 100); b.pwr5g = p(b.pwr5g, 100);
-		/* 58q：网络配置随 payload 下发（lan=auto 只读展示不改动；static 带 5 字段） */
-		const dhcpMode = f.netMode.value == T('自动获取', 'DHCP');
-		const pl = buildPayload(b);
-		if (!dhcpMode) {
-			pl.lan = { mode: 'static', ipaddr: f.lanIp.value.trim(), netmask: f.lanMask.value.trim() || '255.255.255.0',
-			           gateway: f.lanGw.value.trim(), dns1: f.lanDns1.value.trim(), dns2: f.lanDns2.value.trim() };
-			if (!pl.lan.ipaddr) { ui.addNotification(null, E('p', {}, T('手动指定模式需要填写 IP 地址。', 'Static mode requires an IP address.')), 'error'); return; }
+		for (const band of ['2g', '5g']) {
+			if (!f['ov' + band].checked) continue;
+			const proto = f['proto' + band].value, bw = f['bw' + band].value;
+			const legacy = (band == '2g' && proto == '11g') || (band == '5g' && proto == '11a');
+			const r = { channel: String(f['chan' + band].value || 'auto'), txpower: String(p(f['pwr' + band].value, 100)) };
+			if (!legacy) { r.hwmode = band == '2g' ? '11g' : '11a'; r.htmode = (proto == '11ax' ? 'HE' : (proto == '11ac' ? 'VHT' : 'HT')) + bw; }
+			ov.radio[band] = r;
 		}
-		return callAdopt(sn, pl).then(function(res) {
-			ui.hideModal();
-			ui.addNotification(null, E('p', {},
-				T('已下发（%s）。AP 后台执行 claim+config，稍后刷新台账核对配置指纹。', 'Dispatched (%s); verify via inventory refresh later.').format((res && res.code) || '?')), 'info');
-		}).catch(function(e) {
-			ui.hideModal();
+		for (const role of ['main', 'guest', 'iot']) {
+			if (f['ovssid_' + role].checked) {
+				const v = String(f['ssid_' + role].value || '').trim();
+				if (v) ov.ssid[role] = { ssid: v };
+			}
+		}
+		if (!Object.keys(ov.radio).length) delete ov.radio;
+		if (!Object.keys(ov.ssid).length) delete ov.ssid;
+		const hasOv = ov.radio || ov.ssid;
+		const dhcpMode = f.netMode.value == T('自动获取', 'DHCP');
+		const lanPl = dhcpMode ? null : { mode: 'static', ipaddr: f.lanIp.value.trim(), netmask: f.lanMask.value.trim() || '255.255.255.0',
+			gateway: f.lanGw.value.trim(), dns1: f.lanDns1.value.trim(), dns2: f.lanDns2.value.trim() };
+		if (lanPl && !lanPl.ipaddr) { ui.addNotification(null, E('p', {}, T('手动指定模式需要填写 IP 地址。', 'Static mode requires an IP address.')), 'error'); return; }
+		const chain = hasOv ? callPerAp(sn, 'set', JSON.stringify(ov)) : Promise.resolve({ code: 'ok' });
+		return chain.then(r => {
+			if (r && r.code != 'ok') throw new Error((r && r.code) || '?');
+			const p2 = lanPl ? callAdopt(sn, { lan: lanPl }) : Promise.resolve();
+			return p2.then(() => {
+				ui.hideModal();
+				ui.addNotification(null, E('p', {}, T('已保存并下发（仅该 AP 生效，稍后自动应用）。', 'Saved and dispatched (this AP only; applies shortly).')), 'info');
+				setTimeout(() => window.location.reload(), 1500);
+			});
+		}).catch(e => {
 			ui.addNotification(null, E('p', {}, T('下发失败：', 'Dispatch failed: ') + (e && e.message || e)), 'error');
+		});
+	},
+
+	/* 恢复模板：删除该 AP 的 per-AP 覆盖文件并重发合并结果（=模板），仅该 AP 生效 */
+	doPerApClear(params, ev) {
+		const sn = params[0];
+		return callPerAp(sn, 'clear', '').then(r => {
+			if (r && r.code == 'ok') {
+				ui.addNotification(null, E('p', {}, T('已恢复模板值，正在下发。', 'Restored to template; dispatching.')), 'info');
+				setTimeout(() => window.location.reload(), 1500);
+			} else
+				ui.addNotification(null, E('p', {}, T('恢复失败：', 'Restore failed: ') + ((r && r.code) || '?')), 'error');
+		}).catch(e => {
+			ui.addNotification(null, E('p', {}, T('恢复失败：', 'Restore failed: ') + (e && e.message || e)), 'error');
 		});
 	},
 

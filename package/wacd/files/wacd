@@ -528,6 +528,122 @@ local function profile_hash_set(h)
 	if f then f:write(h .. "\n"); f:close() end
 end
 
+-- ===== P1（配置模板与 Per-AP 差异下发方案 §2/§3）：profile.d 落盘 + per-AP 覆盖合并 =====
+-- 优先级：出厂默认 ← 模板（本机 wifi_profile）← per-AP 覆盖（逐 key 深度合并，显式出现即覆盖）
+-- desired_hash = 合并后 JSON 的 sha256（per-AP 专属）；per-AP 覆盖落 /etc/wac/profile.d/per-ap/<SN>.json
+-- （flash 持久，重启不丢）；模板归档 /etc/wac/profile.d/wireless-template.json（120s 防抖+内容比对限磨损）
+local PROFILE_DIR = "/etc/wac/profile.d"
+local PERAP_DIR = PROFILE_DIR .. "/per-ap"
+os.execute("mkdir -p " .. PERAP_DIR)
+
+local function dup(t)
+	if type(t) ~= "table" then return t end
+	local r = {}
+	for k, v in pairs(t) do r[k] = dup(v) end
+	return r
+end
+
+local function deep_merge(dst, src)
+	-- 合并器不维护字段白名单：overrides 出现的 key 一律深度覆盖模板（新增域零改合并代码）
+	for k, v in pairs(src) do
+		if type(v) == "table" and type(dst[k]) == "table" then deep_merge(dst[k], v)
+		else dst[k] = dup(v) end
+	end
+	return dst
+end
+
+local tpl_store_last, tpl_store_ts = nil, 0
+local function template_store(tpl)
+	if (os.time() - tpl_store_ts) < 120 then return end
+	local raw = cjson.encode(tpl)
+	if raw == tpl_store_last then tpl_store_ts = os.time(); return end
+	local tmp = PROFILE_DIR .. "/wireless-template.json.tmp"
+	writef(tmp, raw)
+	os.rename(tmp, PROFILE_DIR .. "/wireless-template.json")
+	tpl_store_last, tpl_store_ts = raw, os.time()
+end
+
+local function per_ap_path(sn)
+	return PERAP_DIR .. "/" .. tostring(sn):gsub("[^%w%-_]", "_") .. ".json"
+end
+
+local function per_ap_load(sn)
+	local f = io.open(per_ap_path(sn), "r")
+	if not f then return nil end
+	local ok, t = pcall(cjson.decode, f:read("*a"))
+	f:close()
+	if ok and type(t) == "table" and type(t.overrides) == "table" then return t end
+	return nil
+end
+
+local function per_ap_store(sn, ov)
+	local tmp = per_ap_path(sn) .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return false end
+	f:write(cjson.encode({ sn = sn, overrides = ov, updated = os.time() }))
+	f:close()
+	os.rename(tmp, per_ap_path(sn))
+	return true
+end
+
+local function per_ap_delete(sn)
+	os.remove(per_ap_path(sn))
+end
+
+local function per_ap_count(ov)
+	local n = 0
+	local function walk(t)
+		for _, v in pairs(t) do
+			if type(v) == "table" then walk(v) else n = n + 1 end
+		end
+	end
+	if type(ov) == "table" then walk(ov) end
+	return n
+end
+
+-- 按 AP 合并出该台专属下发载荷；返回 (payload, has_override, override_field_count)
+-- radio 覆盖按 band 键（{2g={channel=..}}）映射进模板 radio[]，ssid 覆盖按 role 键映射进
+-- wlan[]；其余域（roaming/network/…）通用递归合并
+local function merge_for(sn, template)
+	local prof = dup(template)
+	prof.desired_hash = nil
+	local rec = per_ap_load(sn)
+	local ov = rec and rec.overrides or nil
+	if ov then
+		if type(ov.radio) == "table" then
+			for band, fields in pairs(ov.radio) do
+				if type(fields) == "table" then
+					for _, r in ipairs(prof.radio or {}) do
+						if r.band == band then deep_merge(r, fields) end
+					end
+				end
+			end
+			ov.radio = nil
+		end
+		if type(ov.ssid) == "table" then
+			for role, fields in pairs(ov.ssid) do
+				if type(fields) == "table" then
+					for _, w in ipairs(prof.wlan or {}) do
+						if w.role == role then deep_merge(w, fields) end
+					end
+				end
+			end
+			ov.ssid = nil
+		end
+		deep_merge(prof, ov)
+	end
+	prof.desired_hash = sha256(cjson.encode(prof))
+	return prof, (ov ~= nil), per_ap_count(rec and rec.overrides or nil)
+end
+
+-- 该 AP 的合并结果与 AC 侧 desired 台账比对：hash 一致=无变化零下发（P1 验收口径）
+-- desired_load 定义在下方（58q9 系前向引用坑）：先 local 前向声明，实体以赋值形式落位
+local desired_load
+local function desired_changed(sn, mprof)
+	local want = desired_load()[sn]
+	return not (want and want.desired_hash == mprof.desired_hash)
+end
+
 local tick
 local drain_queue -- 前向声明：依赖 send_async（定义在后），赋值在 send_async 之后（52a）
 -- 58r：重连自愈状态（offline 以来时间/上次重连尝试/失败计数）
@@ -551,19 +667,26 @@ tick = function()
 			if now - (last_heal_ts or 0) < 600 then return end
 			-- 58p：profile 变化检测——Wi-Fi 组任一页保存后（版本 hash 变化），desired 刷新并立即重推；
 			-- expected 不手工设：agent 应用回报 applied_hash 自动对齐（764/845/869 既有链）
-			local okp, prof = pcall(wifi_profile)
-			if not okp then log("wifi_profile error: " .. tostring(prof)); prof = nil end
-			if prof and prof.desired_hash ~= profile_hash_cached() then
-				profile_hash_set(prof.desired_hash)
+			-- P1：按 AP 合并 per-AP 覆盖后逐台比对 hash——无变化零下发，per-AP 覆盖不干扰防抖
+			local okp, tpl = pcall(wifi_profile)
+			if not okp then log("wifi_profile error: " .. tostring(tpl)); tpl = nil end
+			if tpl then
+				template_store(tpl)
+				if tpl.desired_hash ~= profile_hash_cached() then profile_hash_set(tpl.desired_hash) end
 				local n = 0
 				for sn, a in pairs(aps) do
 					if a.status_ts and not a.self then
-						desired_set(sn, prof)
-						send_async(sn, "config", prof)
-						n = n + 1
+						local mp = merge_for(sn, tpl)
+						if desired_changed(sn, mp) then
+							desired_set(sn, mp)
+							send_async(sn, "config", mp)
+							n = n + 1
+						end
 					end
 				end
-				log("profile " .. prof.desired_hash:sub(1, 8) .. " changed -> resync " .. n .. " ap(s)")
+				if n > 0 then
+					log("profile " .. tpl.desired_hash:sub(1, 8) .. " changed -> resync " .. n .. " ap(s)")
+				end
 			end
 			local queue = heal_drifted()
 			if #queue > 0 then
@@ -656,7 +779,8 @@ end
 -- config 成功时由 send 登记；selfheal 据此对 drift AP 重发 config
 local DESIRED_PATH = "/etc/wac/desired.json"
 
-local function desired_load()
+-- 实体落位到上方前向声明的同一 local（不能重写 local，否则 desired_changed 闭包仍见 nil）
+desired_load = function()
 	local f = io.open(DESIRED_PATH, "r")
 	if not f then return {} end
 	local ok, t = pcall(cjson.decode, f:read("*a"))
@@ -866,6 +990,7 @@ local methods = {
 					name = ap_name(sn, a.name), model = a.model, ip = a.ip, mac = a.mac,
 					ssid = a.ssid, clients = a.clients, online_ts = a.online_ts,
 					lan = a.lan, rf = a.rf,
+					per_ap = per_ap_count((per_ap_load(sn) or {}).overrides),
 				}
 			end
 			-- 58o：WAC 本机也是一台 AP——自身无线并入台账（self=1，配置仍走本机 Wi-Fi 页）
@@ -917,7 +1042,8 @@ local methods = {
 			local payload
 			-- 58p：AC 是唯一事实源——config payload 统一由 wifi_profile() 生成（radio+wlan+sections），
 			-- UI 传入的 payload 仅作触发信号被忽略；主人/访客/物联网/射频/家长控制/黑白名单全量随 profile 下发
-			payload = wifi_profile()
+			-- P1：按该 AP 的 per-AP 覆盖合并后下发（认领即拉齐单机差异）
+			payload = merge_for(sn, wifi_profile())
 			-- 58q：lan（网络配置）是 per-AP 的，不走全局 profile——从 UI payload 透传
 			-- LuCI rpc 传对象、ubus CLI 传字符串——两种形态都兼容
 			local mp = nil
@@ -1015,28 +1141,85 @@ local methods = {
 			-- 不重建 cursor 就永远下发启动时快照（E2E 实锤：改 SSID 后仍下发旧名）
 			cursor = uci.cursor()
 			local out = {}
-			local okp, prof = pcall(wifi_profile)
-			if not okp or type(prof) ~= "table" then
-				conn:reply(req, { code = "profile_error", note = tostring(prof) })
+			local okp, tpl = pcall(wifi_profile)
+			if not okp or type(tpl) ~= "table" then
+				conn:reply(req, { code = "profile_error", note = tostring(tpl) })
 				return
 			end
-			local changed = prof.desired_hash ~= profile_hash_cached()
-			if not changed and msg and msg.force ~= "1" then
-				conn:reply(req, { code = "unchanged", hash = prof.desired_hash, note = "profile hash matches cached; nothing to push" })
-				return
-			end
-			profile_hash_set(prof.desired_hash)
+			template_store(tpl)
+			profile_hash_set(tpl.desired_hash)
+			-- P1：逐台合并 per-AP 覆盖，hash 无变化不下发（force 强推）
 			local now = os.time()
+			local force = (msg and msg.force == "1") and true or false
 			for sn, a in pairs(aps) do
 				if a.status_ts and (now - a.status_ts) <= ONLINE_WINDOW and not a.self then
-					desired_set(sn, prof)
-					send_async(sn, "config", prof)
-					out[#out+1] = { sn = sn, action = "accepted" }
+					local mp = merge_for(sn, tpl)
+					if force or desired_changed(sn, mp) then
+						desired_set(sn, mp)
+						send_async(sn, "config", mp)
+						out[#out+1] = { sn = sn, action = "accepted" }
+					end
 				end
 			end
-			log("manual sync: profile " .. prof.desired_hash:sub(1, 8) .. " -> " .. #out .. " ap(s)")
-			conn:reply(req, { code = "ok", pushed = out, changed = changed and 1 or 0 })
+			log("manual sync: template " .. tpl.desired_hash:sub(1, 8) .. " -> " .. #out .. " ap(s) pushed")
+			conn:reply(req, { code = "ok", pushed = out, changed = (#out > 0) and 1 or 0 })
 		end, { force = "string" },
+	},
+	-- P1：单 AP 覆盖管理——get/set/clear per-ap 覆盖（/etc/wac/profile.d/per-ap/<SN>.json）
+	-- set/clear 后仅对该 AP 立即下发合并结果；其余 AP hash 不变零下发（P1 验收口径）
+	per_ap = {
+		function(req, msg)
+			local sn = tostring(msg.sn or "")
+			if sn == "" then
+				conn:reply(req, { code = "bad_arg", note = "sn required" })
+				return
+			end
+			local op = tostring(msg.op or "get")
+			if op == "get" then
+				local rec = per_ap_load(sn)
+				local okp, tpl = pcall(wifi_profile)
+				conn:reply(req, {
+					code = "ok", sn = sn,
+					overrides = rec and rec.overrides or {},
+					updated = rec and rec.updated or nil,
+					count = per_ap_count(rec and rec.overrides or nil),
+					template = okp and tpl or nil,
+				})
+			elseif op == "set" or op == "clear" then
+				if op == "set" then
+					local mp = nil
+					if type(msg.overrides) == "table" then mp = msg.overrides
+					elseif type(msg.overrides) == "string" and msg.overrides ~= "" then
+						local okm, d = pcall(cjson.decode, msg.overrides)
+						if okm and type(d) == "table" then mp = d end
+					end
+					if type(mp) ~= "table" then
+						conn:reply(req, { code = "bad_arg", note = "overrides required (json object)" })
+						return
+					end
+					if not per_ap_store(sn, mp) then
+						conn:reply(req, { code = "store_failed", note = "cannot write per-ap file" })
+						return
+					end
+					log("per-ap overrides set for " .. sn .. " (" .. per_ap_count(mp) .. " fields)")
+				else
+					per_ap_delete(sn)
+					log("per-ap overrides cleared for " .. sn .. " -> back to template")
+				end
+				-- 立即按合并结果下发该 AP 一台（恢复模板=合并结果即模板，agent 侧 hash 一致自动收敛）
+				local okp, tpl = pcall(wifi_profile)
+				if okp then
+					local mprof = merge_for(sn, tpl)
+					desired_set(sn, mprof)
+					send_async(sn, "config", mprof)
+				else
+					log("per_ap " .. op .. ": wifi_profile error " .. tostring(tpl))
+				end
+				conn:reply(req, { code = "ok", sn = sn, op = op })
+			else
+				conn:reply(req, { code = "bad_arg", note = "op must be get/set/clear" })
+			end
+		end, { sn = "required", op = "string", overrides = "string" },
 	},
 	send_all = {
 		function(req, msg)
