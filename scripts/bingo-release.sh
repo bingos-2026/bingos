@@ -66,7 +66,7 @@ bad(){ echo "  ✗ $1 —— 禁止发布"; FAIL=1; }
 echo "=== BingOS 发布 [$LINE / $DEV] ==="
 
 # ── 1. 分支与工作区 ────────────────────────────────────────
-git checkout -- .bingo-pack-stamp package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js 2>/dev/null || true
+git checkout -- .bingo-pack-stamp package/luci-theme-bingo/htdocs/luci-static/resources/bingo/common.js .config 2>/dev/null || true
 CUR=$(git branch --show-current)
 [ "$CUR" = "$BRANCH" ] || git checkout "$BRANCH" 2>&1 | tail -1
 CUR=$(git branch --show-current)
