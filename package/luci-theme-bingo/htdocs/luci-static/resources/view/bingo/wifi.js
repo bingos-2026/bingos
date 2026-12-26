@@ -337,12 +337,27 @@ return view.extend({
 			}
 		}
 
+		/* P2/P3 占位（20261226 定案 §5）：漫游域与 SSID→业务 VLAN 映射后续版本实现，先占 tab */
+		const phPane = (title, hint) => {
+			const c = E('div', { 'class': 'card td-card' }, [
+				E('h2', {}, title),
+				E('p', { 'class': 'td-dim' }, hint)
+			]);
+			return E('div', { 'class': 'wifi-tabpane' }, [ c ]);
+		};
+		const tabRoam = phPane(T('漫游（即将推出）', 'Roaming (Coming soon)'),
+			T('802.11r/k/v 快速漫游设置将在后续版本提供。', '802.11r/k/v fast roaming settings will arrive in a later release.'));
+		const tabVlan = phPane(T('SSID→VLAN 映射（即将推出）', 'SSID to VLAN Mapping (Coming soon)'),
+			T('各 SSID 的业务 VLAN 绑定将在后续版本提供。', 'Per-SSID service VLAN binding will arrive in a later release.'));
+
 		/* ================= 卡片切换（默认主人网络） ================= */
 		const TABS = [
 			{ id: 'main',  label: T('主人网络', 'Main Network'), pane: tabMain },
 			{ id: 'guest', label: T('访客网络', 'Guest Network'), pane: tabGuest },
 			{ id: 'iot',   label: T('物联网', 'IoT'), pane: tabIot },
-			{ id: 'rf',    label: T('射频设置', 'RF Settings'), pane: tabRf }
+			{ id: 'rf',    label: T('射频设置', 'RF Settings'), pane: tabRf },
+			{ id: 'roam',  label: T('漫游', 'Roaming'), pane: tabRoam },
+			{ id: 'vlan',  label: T('VLAN 映射', 'VLAN Mapping'), pane: tabVlan }
 		];
 		const tabBtns = [], panes = [];
 		const showTab = id => {
