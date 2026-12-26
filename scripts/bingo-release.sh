@@ -113,7 +113,7 @@ ok "rootfs 重装 + 整机编译"
 
 # ── 4. manifest 硬门禁 ────────────────────────────────────
 MF=$(ls bin/targets/$TGT/*.manifest -t | head -1)
-grep -qE '^wacd 0\.1-r6[0-9]' "$MF" && WACD_R=$(grep -oE '^wacd 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
+WACD_R=$(grep -oE '^wacd - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
 case "$LINE" in
   WAC|GW)
     grep -q '^wacd ' "$MF" && ok "manifest 含 wacd ($WACD_R)" || bad "$LINE 镜像缺 wacd"
@@ -126,7 +126,7 @@ esac
 case "$LINE" in
   WAC|WAP)
     grep -q '^wac-agent ' "$MF" && ok "manifest 含 wac-agent" || bad "缺 wac-agent"
-    A_R=$(grep -oE '^wac-agent 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
+    A_R=$(grep -oE '^wac-agent - 0\.1-r[0-9]+' "$MF" | grep -oE 'r[0-9]+$')
     [ "${A_R#r}" -ge "$AGENT_MIN" ] 2>/dev/null && ok "agent≥$AGENT_MIN" || bad "agent=$A_R <$AGENT_MIN"
     ;;
   WR|GW) grep -q '^wac-agent ' "$MF" && bad "$LINE 镜像不应含 wac-agent" || ok "$LINE 无 wac-agent ✓" ;;
