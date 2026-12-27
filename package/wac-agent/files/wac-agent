@@ -135,7 +135,16 @@ do
 end
 
 local function get_ipv4()
+	-- F7（QA 20261227）：台账 ip 应为管理面真实地址——优先 wan 口 ipv4（AC 机 wan=管理上联
+	-- 192.168.20.x；AP 机 wan 无地址时自然落到 lan 口原值），再退首个非 loopback ipv4
 	local d = ubus_conn:call("network.interface", "dump", {})
+	for _, it in ipairs((d or {}).interface or {}) do
+		if it.interface == "wan" then
+			for _, a in ipairs(it["ipv4-address"] or {}) do
+				if a.address and a.address ~= "" then return a.address end
+			end
+		end
+	end
 	for _, it in ipairs((d or {}).interface or {}) do
 		if it.interface ~= "loopback" then
 			for _, a in ipairs(it["ipv4-address"] or {}) do
@@ -871,6 +880,7 @@ local function apply_config(cfg)
 				end
 			end
 			if not okv then
+				log("apply_config: verify fail " .. name .. " reason=" .. tostring(why))
 				shell("cp " .. backup .. " /etc/config/wireless")
 				cursor = uci.cursor()
 				-- F1（QA P0）：回滚必须等 uci↔dat↔runtime 三层对拍收敛才释放回滚臂——
