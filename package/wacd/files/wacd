@@ -501,6 +501,8 @@ local function wifi_profile()
 		collected[#collected+1] = {
 			role = g, band = (cursor:get("wireless", s.device, "band")), ssid = s.ssid,
 			encryption = s.encryption, key = s.key, hidden = s.hidden,
+			-- SSID↔VLAN 绑定（20261227 定案：三网络卡片内下拉，空=untag 主网不落 vlan_id）
+			vlan_id = s.vlan_id,
 		}
 	end)
 	local role_rank = { main = 0, guest = 1, iot = 2 }
@@ -534,7 +536,9 @@ local function wifi_profile()
 	local bs_e = rc:get("wacd", "roaming", "bandsteering")
 	local bs_d = tonumber((rc:get("wacd", "roaming", "steering_rssi_diff")))
 	local wk_e = rc:get("wacd", "roaming", "kick_enabled")
-	local wk_r = tonumber((rc:get("wacd", "roaming", "kick_rssi_low")))
+	-- 20261227 定案：剔除阈值 2.4G/5G 分开（uci kick_rssi_low_2g/kick_rssi_low_5g）
+	local wk_r2 = tonumber((rc:get("wacd", "roaming", "kick_rssi_low_2g")))
+	local wk_r5 = tonumber((rc:get("wacd", "roaming", "kick_rssi_low_5g")))
 	local rt_r = tonumber((rc:get("wacd", "roaming", "roam_rssi")))
 	prof.roaming = {
 		ieee80211r = { enabled = roam_r == "1" },
@@ -544,7 +548,7 @@ local function wifi_profile()
 		ieee80211v = { enabled = roam_v == "1" },
 		preset = roam_p,
 		band_steering = { enabled = bs_e == "1", rssi_diff = bs_d or 25 },
-		weak_signal = { enabled = wk_e == "1", kick_rssi_low = wk_r or -75 },
+		weak_signal = { enabled = wk_e == "1", kick_rssi_low_2g = wk_r2 or -75, kick_rssi_low_5g = wk_r5 or -75 },
 		roaming_trigger = { rssi = rt_r or -75 },
 	}
 	-- P3（有线网络域，方案 §2.3 双 VLAN 架构 v2）：管理面 mgmt（proto/vlan，uci wacd.network
@@ -619,7 +623,7 @@ local roam_store_last, roam_store_ts = nil, 0
 local function roaming_store(roam)
 	if type(roam) ~= "table" then return end
 	if (os.time() - roam_store_ts) < 120 then return end
-	local raw = cjson.encode({ version = 2,
+	local raw = cjson.encode({ version = 3,
 		ieee80211r = roam.ieee80211r, ieee80211k = roam.ieee80211k, ieee80211v = roam.ieee80211v,
 		preset = roam.preset, band_steering = roam.band_steering,
 		weak_signal = roam.weak_signal, roaming_trigger = roam.roaming_trigger })
