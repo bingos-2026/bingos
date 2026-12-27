@@ -164,7 +164,8 @@ return view.extend({
 				merge: !!(sid2 && sid5 && sid5.on && sid2.on && sid2.ssid && sid2.ssid === sid5.ssid && sid2.key === sid5.key),
 				roaming: {
 					r: roamSec ? (roamSec.ieee80211r == '1') : roamFallback('ieee80211r'),
-					k: roamSec ? (roamSec.ieee80211k == '1') : roamFallback('ieee80211k')
+					k: roamSec ? (roamSec.ieee80211k == '1') : roamFallback('ieee80211k'),
+					v: roamSec ? (roamSec.ieee80211v == '1') : roamFallback('ieee80211v')
 				},
 				guest: { on: !!(uci.get('wireless', SEC2) || uci.get('wireless', SEC5)), ssid: gs.ssid || GUEST_DEF.ssid, key: gs.key || GUEST_DEF.key, hidden: gs.hidden == '1' },
 				iot: { on: !!uci.get('wireless', IOT), ssid: is.ssid || IOT_DEF.ssid, key: is.key || IOT_DEF.key, hidden: is.hidden == '1' }
@@ -363,13 +364,15 @@ return view.extend({
 		 * 保存走全页「保存并应用」：写 uci wacd.roaming（全局漫游域，sync 链下发到 AP）+ 本机 AP 口直写。 */
 		const roamR = mkSwitch(data.roaming.r);
 		const roamK = mkSwitch(data.roaming.k);
+		const roamV = mkSwitch(data.roaming.v);
 		const roamCard = E('section', { 'class': 'td-card td-sect' }, [
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('快速漫游', 'Fast roaming')])]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11r 快速漫游', '802.11r fast roaming')]), roamR.btn]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11k 射频资源测量', '802.11k radio resource measurement')]), roamK.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11v BSS 过渡管理', '802.11v BSS transition management')]), roamV.btn]),
 			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('开启并保存后自动应用到所有 AP 与本机。少数旧终端可能与 802.11r 不兼容，出现无法连接时先关闭重试。', 'Applied to all APs and this device on save. A few legacy clients are incompatible with 802.11r — turn it off if they fail to connect.')])
 		]);
-		self._ctx.roamR = roamR; self._ctx.roamK = roamK;
+		self._ctx.roamR = roamR; self._ctx.roamK = roamK; self._ctx.roamV = roamV;
 		const tabRoam = E('div', { 'class': 'wifi-tabpane' }, [roamCard]);
 		const tabVlan = phPane(T('SSID→VLAN 映射（即将推出）', 'SSID to VLAN Mapping (Coming soon)'),
 			T('各 SSID 的业务 VLAN 绑定将在后续版本提供。', 'Per-SSID service VLAN binding will arrive in a later release.'));
@@ -612,10 +615,12 @@ return view.extend({
 		if (!uci.get('wacd', 'roaming')) uci.add('wacd', 'roaming', 'roaming');
 		uci.set('wacd', 'roaming', 'ieee80211r', ctx.roamR.get() ? '1' : '0');
 		uci.set('wacd', 'roaming', 'ieee80211k', ctx.roamK.get() ? '1' : '0');
+		uci.set('wacd', 'roaming', 'ieee80211v', ctx.roamV.get() ? '1' : '0');
 		for (const i of uci.sections('wireless', 'wifi-iface')) {
 			if (i.mode != 'ap') continue;
 			uci.set('wireless', i['.name'], 'ieee80211r', ctx.roamR.get() ? '1' : '0');
 			uci.set('wireless', i['.name'], 'ieee80211k', ctx.roamK.get() ? '1' : '0');
+			uci.set('wireless', i['.name'], 'ieee80211v', ctx.roamV.get() ? '1' : '0');
 		}
 
 		return uci.save().then(() => uci.apply(120, false)).then(() => {

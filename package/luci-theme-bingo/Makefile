@@ -9,7 +9,7 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-theme-bingo
 PKG_VERSION:=1.0.21
 <<<<<<< HEAD
-PKG_RELEASE:=169
+PKG_RELEASE:=170
 =======
 PKG_RELEASE:=140
 >>>>>>> 24d9536cc30 (状态页布局修复：网络卡片挂回网络区块(存储下方) + mtwifi-cfg/wapp/luci-app 编入镜像修复无线卡片缺失)
