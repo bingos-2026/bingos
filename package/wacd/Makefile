@@ -7,7 +7,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=wacd
 PKG_VERSION:=0.1
-PKG_RELEASE:=69
+PKG_RELEASE:=70
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk

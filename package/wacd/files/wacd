@@ -524,6 +524,23 @@ local function wifi_profile()
 		ieee80211r = { enabled = roam_r == "1" },
 		ieee80211k = { enabled = roam_k == "1" },
 	}
+	-- P3（有线网络域，方案 §2.3 双 VLAN 架构 v2）：管理面 mgmt（proto/vlan，uci wacd.network
+	-- mgmt_proto/mgmt_vlan，默认 dhcp/1=现网 untag 兼容）+ 业务 VLAN 映射 service（交换机纯透传，
+	-- VLAN 由 WAC 接口终结——svc_main/guest/iot_vlan，空=不打 tag 走 untag 主网）+ lan 基线。
+	-- 危险字段（per-AP 静态 IP）不进全局默认：走 per-ap 覆盖 network.lan（典型 per-AP 字段）
+	prof.network = {
+		mgmt = {
+			vlan_mode = "untag",
+			vlan = tonumber((cursor:get("wacd", "network", "mgmt_vlan"))) or 1,
+			proto = cursor:get("wacd", "network", "mgmt_proto") or "dhcp",
+		},
+		service = {},
+		lan = { dhcp_client = true },
+	}
+	for _, role in ipairs({ "main", "guest", "iot" }) do
+		local sv = tonumber((cursor:get("wacd", "network", "svc_" .. role .. "_vlan")))
+		if sv then prof.network.service[role] = { vlan = sv } end
+	end
 	local raw = cjson.encode(prof)
 	prof.desired_hash = sha256(raw)
 	return prof
@@ -587,6 +604,19 @@ local function roaming_store(roam)
 	roam_store_last, roam_store_ts = raw, os.time()
 end
 
+-- P3：网络域归档 /etc/wac/profile.d/network-template.json（120s 防抖+内容比对限磨损，同 wireless/roaming 模式）
+local net_store_last, net_store_ts = nil, 0
+local function network_store(net)
+	if type(net) ~= "table" then return end
+	if (os.time() - net_store_ts) < 120 then return end
+	local raw = cjson.encode({ version = 2, mgmt = net.mgmt, service = net.service, lan = net.lan })
+	if raw == net_store_last then net_store_ts = os.time(); return end
+	local tmp = PROFILE_DIR .. "/network-template.json.tmp"
+	writef(tmp, raw)
+	os.rename(tmp, PROFILE_DIR .. "/network-template.json")
+	net_store_last, net_store_ts = raw, os.time()
+end
+
 local function per_ap_path(sn)
 	return PERAP_DIR .. "/" .. tostring(sn):gsub("[^%w%-_]", "_") .. ".json"
 end
@@ -647,6 +677,21 @@ local function merge_for(sn, template)
 		end
 		deep_merge(prof, ov)
 	end
+	-- P3：per-AP 管理面覆盖映射到 agent 契约键——network.lan{proto/ipaddr/...} → 顶层 lan
+	-- {mode/ipaddr/netmask/gateway/dns1/dns2}（58q agent 契约，proto/static 两种写法都收）；
+	-- 模板 lan 只有 dhcp_client 基线（无 proto）→ 不派生 lan，agent 不动现网地址；
+	-- 业务 VLAN（network.service）原样随载荷下发，agent 按 wlan role 消费
+	if type(prof.network) == "table" and type(prof.network.lan) == "table" then
+		local nl = prof.network.lan
+		local pm = nl.proto or nl.mode
+		if pm then
+			prof.lan = {
+				mode = (pm == "static") and "static" or "dhcp",
+				ipaddr = nl.ipaddr, netmask = nl.netmask, gateway = nl.gateway,
+				dns1 = nl.dns1, dns2 = nl.dns2,
+			}
+		end
+	end
 	prof.desired_hash = sha256(cjson.encode(prof))
 	return prof, (ov ~= nil), per_ap_count(rec and rec.overrides or nil)
 end
@@ -688,6 +733,7 @@ tick = function()
 			if tpl then
 				template_store(tpl)
 				roaming_store(tpl.roaming)
+				network_store(tpl.network)
 				if tpl.desired_hash ~= profile_hash_cached() then profile_hash_set(tpl.desired_hash) end
 				local n = 0
 				for sn, a in pairs(aps) do
@@ -1192,6 +1238,7 @@ local methods = {
 			end
 			template_store(tpl)
 			roaming_store(tpl.roaming)
+			network_store(tpl.network)
 			profile_hash_set(tpl.desired_hash)
 			-- P1：逐台合并 per-AP 覆盖，hash 无变化不下发（force 强推）
 			local now = os.time()
@@ -1261,6 +1308,7 @@ local methods = {
 				-- 立即按合并结果下发该 AP 一台（恢复模板=合并结果即模板，agent 侧 hash 一致自动收敛）
 				local okp, tpl = pcall(wifi_profile)
 				if okp then
+					network_store(tpl.network)
 					local mprof = merge_for(sn, tpl)
 					desired_set(sn, mprof)
 					send_async(sn, "config", mprof)
