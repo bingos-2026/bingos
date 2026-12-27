@@ -500,6 +500,57 @@ local function wifi_reload_wait(sec, full)
 	return wait_radios_up((sec or 60) + (full and 20 or 0))
 end
 
+-- ---------------------------------------------------------------- F1 回滚收敛（QA 20261227 P0）
+-- 病灶实锤：BSS 2→5 下发 verify if_down 回滚后，回滚 reload 未把驱动拉回基线——uci 已回滚
+-- 而 runtime/dat 停留新配置（三层脱节），此后一切下发 verify 以 dat 为权威 → 100%
+-- ssid_mismatch 回滚死循环，只能 reboot 恢复（4/4 实测）。修法：回滚 reload 后做
+-- uci↔dat↔runtime 三层对拍，收敛才释放回滚臂；不收敛二次整机重启，仍不收敛升级 reboot 自愈。
+local function rollback_converged()
+	-- 期望层：回滚后 uci 的 ap-mode（非 fallback、所属 radio 未 disabled）iface SSID 集合
+	-- cp 覆盖过 /etc/config/wireless，进程内 cursor 已失效——必须新开 cursor
+	local want, n = {}, 0
+	local disabled_dev = {}
+	local c = uci.cursor()
+	c:foreach("wireless", "wifi-device", function(s)
+		if s.disabled == "1" then disabled_dev[s[".name"]] = true end
+	end)
+	c:foreach("wireless", "wifi-iface", function(s)
+		if s.mode == "ap" and not s.fallback and not disabled_dev[s.device or ""] and (s.ssid or "") ~= "" then
+			want[s.ssid] = true; n = n + 1
+		end
+	end)
+	if n == 0 then return false, "no_managed_ssid" end
+	-- dat 层：双带 dat 的 SSIDn 值集合（dat 为权威生成产物）
+	local got = {}
+	for _, band in ipairs({ "2g", "5g" }) do
+		local datf = "/etc/wireless/mediatek/mt7981.dbdc." .. (band == "5g" and "b1" or "b0") .. ".dat"
+		local dat = shell("cat " .. datf .. " 2>/dev/null")
+		for ln in (dat .. "\n"):gmatch("(.-)\r?\n") do
+			local k, v = ln:match("^([^=]+)=(.*)$")
+			if k and k:match("^SSID%d+$") and (v or "") ~= "" then got[v:gsub("%s+$", "")] = true end
+		end
+	end
+	for k in pairs(want) do if not got[k] then return false, "dat_missing " .. k end end
+	for k in pairs(got) do if not want[k] then return false, "dat_stale " .. k end end
+	-- runtime 层：Master BSS 数 == 期望 iface 数（iwconfig 为空口真相，ubus up 标志不可信）
+	local m = tonumber((shell("iwconfig 2>/dev/null | grep -c 'Mode:Master'"):match("(%d+)"))) or 0
+	if m ~= n then return false, "bss_count " .. m .. "~=" .. n end
+	return true
+end
+local function converge_after_rollback(check_first)
+	-- check_first=true：调用方刚做完一次回滚 reload（先对拍，不收敛才补 reload）
+	for attempt = check_first and 0 or 1, 2 do
+		if attempt > 0 then wifi_reload_wait(150, true) end
+		local ok, why = rollback_converged()
+		if ok then
+			if attempt > 0 then log("rollback converged after reload x" .. attempt) end
+			return true
+		end
+		log("rollback layers not converged (attempt " .. attempt .. "): " .. tostring(why))
+	end
+	return false
+end
+
 -- P3 前向声明：网络域回滚兜底 helper（实体在 event() 之后赋值——disarm 要发事件，event 定义在后）
 local net_rollback_arm, net_rollback_disarm
 
@@ -617,7 +668,7 @@ local function apply_config(cfg)
 			cursor:set("wireless", name, "ssid", w.ssid or "")
 			cursor:set("wireless", name, "encryption", w.encryption or "none")
 			if w.encryption and w.encryption ~= "none" then cursor:set("wireless", name, "key", w.key or "") end
-			if w.hidden then cursor:set("wireless", name, "hidden", "1") end
+			if w.hidden == "1" then cursor:set("wireless", name, "hidden", "1") end
 			if w.disabled then cursor:set("wireless", name, "disabled", "1") end
 			if w.vlan_id then cursor:set("wireless", name, "vlan_id", tostring(w.vlan_id)) end
 			cursor:set("wireless", name, "managed", "1")
@@ -686,8 +737,9 @@ local function apply_config(cfg)
 					cursor:set("network", "lan", "netmask", tostring(w.netmask or "255.255.255.0"))
 					cursor:set("network", "lan", "gateway", tostring(w.gateway or ""))
 					local dns = {}
-					if w.dns1 and w.dns1 ~= "" then dns[#dns + 1] = tostring(w.dns1) end
-					if w.dns2 and w.dns2 ~= "" then dns[#dns + 1] = tostring(w.dns2) end
+					if w.dns1 and w.dns1 ~= "" then dns[#dns+1] = tostring(w.dns1) end
+					-- F5（QA 20261227）：dns2 与 dns1 同值时不去重，network.lan.dns 列表写入两份同值
+					if w.dns2 and w.dns2 ~= "" and tostring(w.dns2) ~= tostring(w.dns1) then dns[#dns+1] = tostring(w.dns2) end
 					if #dns > 0 then net_dns = dns end
 				end
 				log("apply_config: lan " .. mode .. (mode == "static" and (" " .. tostring(w.ipaddr) .. "/" .. tostring(w.netmask) .. " gw " .. tostring(w.gateway)) or ""))
@@ -724,7 +776,32 @@ local function apply_config(cfg)
 	cursor:commit("wireless"); cursor:commit("wac-agent")
 
 	-- reload + 校验 + 回滚（P0-6）
-	local full = next(created) ~= nil   -- mtwifi：有 iface 新增必须整机重启
+	local full = false
+	if cfg.wlan ~= nil then
+		-- F6（QA 20261227 P3）：增量 reload——受管段名集合与下发期望完全一致（仅值变更）时
+		-- 走 wifi reload（mtwifi reload 对 iface 参数变更有效且 dat 会再生，漫游面 QA 实测）；
+		-- iface 增删（段名集合变化）仍必须整机重启（reload 不支持增删，实锤）
+		local expected, pre_wipe = {}, {}
+		cursor:foreach("wireless", "wifi-iface", function(s)
+			if not s.fallback then pre_wipe[s[".name"]] = true end
+		end)
+		for i, w in ipairs(cfg.wlan or {}) do
+			local dev = dev_by_band[w.band or w.radio or ""]
+			if dev then
+				expected[(w.role == "main" and main_by_band[w.band or w.radio or ""]) or ("wac_" .. tostring(w.role or "main") .. tostring(i))] = true
+			end
+		end
+		local ec, pc = 0, 0
+		for _ in pairs(expected) do ec = ec + 1 end
+		for _ in pairs(pre_wipe) do pc = pc + 1 end
+		full = (ec ~= pc)
+		if not full then
+			for nme in pairs(expected) do
+				if not pre_wipe[nme] then full = true break end
+			end
+		end
+	end
+	log("apply_config: reload mode = " .. (full and "full wifi restart" or "incremental wifi reload"))
 	if not wifi_reload_wait(60, full) then
 		shell("cp " .. backup .. " /etc/config/wireless")
 		cursor = uci.cursor()
@@ -732,6 +809,13 @@ local function apply_config(cfg)
 			-- mtwifi 连续 reload 撞车会把 radio 卡 down（实机实锤）——整机 reboot 自愈
 			set_window("reboot", 90)
 			log("radio down after rollback reload, self-reboot to recover")
+			os.execute("sleep 1; reboot")
+			os.exit(0)
+		end
+		-- F1：回滚 reload 完成不等于三层收敛（QA P0 实锤：uci 已回滚而 dat/runtime 停留新配置）
+		if not converge_after_rollback(true) then
+			set_window("reboot", 90)
+			log("rollback reload_timeout path not converged, self-reboot to recover")
 			os.execute("sleep 1; reboot")
 			os.exit(0)
 		end
@@ -767,7 +851,15 @@ local function apply_config(cfg)
 			if not okv then
 				shell("cp " .. backup .. " /etc/config/wireless")
 				cursor = uci.cursor()
-				wifi_reload_wait(60, true)
+				-- F1（QA P0）：回滚必须等 uci↔dat↔runtime 三层对拍收敛才释放回滚臂——
+				-- 否则驱动停留新配置，后续下发 verify 以 dat 为权威 100% 误回滚（4/4 实测）。
+				-- 二次 reload 仍不收敛 → 升级整机 reboot 自愈（reboot 后下发链恢复干净态）。
+				if not converge_after_rollback(false) then
+					set_window("reboot", 90)
+					log("rollback failed to converge after 2 reloads, self-reboot to recover")
+					os.execute("sleep 1; reboot")
+					os.exit(0)
+				end
 				applying = false
 				return { code = "rollback", reason = why or ("verify_" .. name) }
 			end
