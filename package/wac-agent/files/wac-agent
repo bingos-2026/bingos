@@ -545,12 +545,18 @@ local function apply_config(cfg)
 		end
 	end
 	local svc_netref = {}
-	if type(cfg.network) == "table" and type(cfg.network.service) == "table" then
+	local svc_on = (cursor:get("wac-agent", "main", "svc_enable") or "0") == "1"
+	if type(cfg.network) == "table" and type(cfg.network.service) == "table" and next(cfg.network.service) and not svc_on then
+		log("apply_config: service vlan in payload but svc_enable=0 (platform unverified), skipped")
+	end
+	if svc_on and type(cfg.network) == "table" and type(cfg.network.service) == "table" then
 		-- P3 业务 VLAN（SSID→802.1q tag，§2.3 双 VLAN v2 定案：交换机纯透传，VLAN 由 AP 桥终结）：
 		-- 每 role 建 bridge-vlan（br-lan.N，br-lan 全口 tag）+ 接口 wac_svc_<role>（br-lan.N，proto none），
 		-- wireless 口 network 指向它；无 vlan 的 role 还原 network=lan（untag 主网）。
-		-- br-lan 端口集从 uci 现读（出厂 AP 化 wan 口已入 br-lan，全部口 tag 即可，上行口必在其中）。
-		-- WAC 侧 br-lan VLAN filtering 终结不进下发链（WAC 网络页用户手工配置）。
+		-- ⚠ 平台未证实（20261227 双形态实验实锤）：MT7530/padavan-only 下 bridge-vlan 段
+		-- （含 vlan1:u+vlan10:t trunk、vlan_filtering=1 三形态）br-lan.10 均不创建且 untag
+		-- 管理面断联——默认关闭，置 uci wac-agent.main.svc_enable='1' 才启用；回滚兜底已实测
+		-- 能在 5min 内自动恢复。
 		local svc = cfg.network.service
 		local brports = {}
 		cursor:foreach("network", "device", function(s)
