@@ -518,9 +518,11 @@ local function wifi_profile()
 	-- 两条映射存在；ft_over_ds/ft_psk_generate_local/roaming_trigger(rssi/band_steering) 均无 dat
 	-- 映射（uci 写了不生效）——不进下发载荷。默认关（0）= 现网行为，升级后不隐式改 AP。
 	-- cursor:get(conf, sec) 返回的是 section type 字符串非选项表（真机实锤）——逐选项读取
-	local roam_r = cursor:get("wacd", "roaming", "ieee80211r")
-	local roam_k = cursor:get("wacd", "roaming", "ieee80211k")
-	local roam_v = cursor:get("wacd", "roaming", "ieee80211v")
+	-- 全局 cursor 有进程内包缓存——外部 CLI commit 读不到（真机实锤），采集一律用新 cursor
+	local rc = uci.cursor()
+	local roam_r = rc:get("wacd", "roaming", "ieee80211r")
+	local roam_k = rc:get("wacd", "roaming", "ieee80211k")
+	local roam_v = rc:get("wacd", "roaming", "ieee80211v")
 	prof.roaming = {
 		ieee80211r = { enabled = roam_r == "1" },
 		ieee80211k = { enabled = roam_k == "1" },
@@ -535,14 +537,14 @@ local function wifi_profile()
 	prof.network = {
 		mgmt = {
 			vlan_mode = "untag",
-			vlan = tonumber((cursor:get("wacd", "network", "mgmt_vlan"))) or 1,
-			proto = cursor:get("wacd", "network", "mgmt_proto") or "dhcp",
+			vlan = tonumber((rc:get("wacd", "network", "mgmt_vlan"))) or 1,
+			proto = rc:get("wacd", "network", "mgmt_proto") or "dhcp",
 		},
 		service = {},
 		lan = { dhcp_client = true },
 	}
 	for _, role in ipairs({ "main", "guest", "iot" }) do
-		local sv = tonumber((cursor:get("wacd", "network", "svc_" .. role .. "_vlan")))
+		local sv = tonumber((rc:get("wacd", "network", "svc_" .. role .. "_vlan")))
 		if sv then prof.network.service[role] = { vlan = sv } end
 	end
 	local raw = cjson.encode(prof)
