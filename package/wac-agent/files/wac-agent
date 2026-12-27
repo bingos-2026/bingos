@@ -686,7 +686,14 @@ local function apply_config(cfg)
 			cursor:set("wireless", name, "ssid", w.ssid or "")
 			cursor:set("wireless", name, "encryption", w.encryption or "none")
 			if w.encryption and w.encryption ~= "none" then cursor:set("wireless", name, "key", w.key or "") end
-			if w.hidden == "1" then cursor:set("wireless", name, "hidden", "1") end
+			-- F2（QA 20261227 P1）：hidden 真值语义——Lua 里 "0" 为真值，旧 `if w.hidden then`
+			-- 把模板 hidden=0 全部落成 hidden=1。且必须显式 delete：main 口原位复用（不改名），
+			-- 上一轮 apply 遗留的 hidden='1' 选项不会随值变更消失，不删则 hidden=0 永不生效
+			if w.hidden == "1" then
+				cursor:set("wireless", name, "hidden", "1")
+			else
+				cursor:delete("wireless", name, "hidden")
+			end
 			if w.disabled then cursor:set("wireless", name, "disabled", "1") end
 			if w.vlan_id then cursor:set("wireless", name, "vlan_id", tostring(w.vlan_id)) end
 			cursor:set("wireless", name, "managed", "1")
