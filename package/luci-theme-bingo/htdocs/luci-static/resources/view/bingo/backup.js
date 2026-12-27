@@ -22,9 +22,6 @@ const X = (cmd, args, fallback) =>
 
 return view.extend({
 	load() {
-		/* 58r：被管态全站配置锁 */
-		td.managedLock();
-
 		return Promise.all([
 			L.resolveDefault(fs.stat('/lib/upgrade/platform.sh'), {}),
 			L.resolveDefault(fs.trimmed('/proc/mtd'), ''),
