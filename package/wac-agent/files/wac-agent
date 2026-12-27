@@ -538,12 +538,26 @@ local function rollback_converged()
 	return true
 end
 local function converge_after_rollback(check_first)
+	-- 看门狗互斥：收敛等待（verify 150s + 最多 2×150s reload）全程阻塞 uloop，心跳会被
+	-- 饿死——wd-monitor（TIMEOUT 60s×FAIL_TH 4）会把 agent 判死强杀，中断收敛甚至整机
+	-- reboot。故先开 apply 窗口挂起判活，收敛成功后 clear_window 恢复看门狗。
+	set_window("apply", 420)
+	-- write_heartbeat 定义在本函数之后（1419 行），此处只能内联同款原子写（58d 前向引用坑）
+	local function hb_touch()
+		local f = io.open(HB_PATH .. ".tmp", "w")
+		if f then f:write(os.time() .. "\n"); f:close(); os.rename(HB_PATH .. ".tmp", HB_PATH) end
+	end
 	-- check_first=true：调用方刚做完一次回滚 reload（先对拍，不收敛才补 reload）
 	for attempt = check_first and 0 or 1, 2 do
-		if attempt > 0 then wifi_reload_wait(150, true) end
+		if attempt > 0 then
+			hb_touch()
+			wifi_reload_wait(150, true)
+		end
+		hb_touch()
 		local ok, why = rollback_converged()
 		if ok then
 			if attempt > 0 then log("rollback converged after reload x" .. attempt) end
+			clear_window()
 			return true
 		end
 		log("rollback layers not converged (attempt " .. attempt .. "): " .. tostring(why))
