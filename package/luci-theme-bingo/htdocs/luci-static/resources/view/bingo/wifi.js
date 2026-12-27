@@ -21,6 +21,8 @@ const callWlStatus = rpc.declare({ object: 'network.wireless', method: 'status',
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: ['command', 'params'], expect: {} });
 /* 58q10：模板即时同步——保存成功后主动触发 wacd sync（绕过 selfheal 300s/600s 周期） */
 const callSync = rpc.declare({ object: 'wacd', method: 'sync', params: ['force'], expect: { '': {} } });
+/* P4 漫游策略包：WAC 台账在线 AP 数 N——场景预设自动建议依据（WAP 线无 wacd 对象，静默回 null） */
+const callAps = rpc.declare({ object: 'wacd', method: 'aps', expect: { '': {} } });
 
 const SEC2 = 'wifi_guest2g', SEC5 = 'wifi_guest5g', IOT = 'wifi_iot';
 const GUEST_DEF = { ssid: 'Openwrt-Guest', key: '9876543210' };
@@ -114,8 +116,9 @@ return view.extend({
 			L.resolveDefault(uci.load('firewall'), null),
 			L.resolveDefault(uci.load('bingo'), null),
 			L.resolveDefault(uci.load('wacd'), null),
-			L.resolveDefault(callWlStatus(), {})
-		]).then(([, , , , , , st]) => {
+			L.resolveDefault(callWlStatus(), {}),
+			L.resolveDefault(callAps(), null)
+		]).then(([, , , , , , st, aps]) => {
 			const bands = [];
 			for (const b of BANDS) {
 				let radio = null;
@@ -156,6 +159,11 @@ return view.extend({
 					if (i.mode == 'ap' && i[key] != null) return i[key] == '1';
 				return false;
 			};
+			/* P4：台账在线 AP 数 N（self 条目与离线不计；rpc 被拒/无 wacd 时 null=不显示建议） */
+			let apN = null;
+			if (Array.isArray(aps)) {
+				apN = aps.filter(a => a && !a.self && (a.state == null || a.state == 'online')).length;
+			}
 			return {
 				mt: uci.sections('wireless', 'wifi-device').some(r => r.type == 'mtwifi'),
 				bands: bands,
@@ -165,8 +173,15 @@ return view.extend({
 				roaming: {
 					r: roamSec ? (roamSec.ieee80211r == '1') : roamFallback('ieee80211r'),
 					k: roamSec ? (roamSec.ieee80211k == '1') : roamFallback('ieee80211k'),
-					v: roamSec ? (roamSec.ieee80211v == '1') : roamFallback('ieee80211v')
+					v: roamSec ? (roamSec.ieee80211v == '1') : roamFallback('ieee80211v'),
+					preset: (roamSec && roamSec.preset) || '',
+					bs: roamSec ? (roamSec.bandsteering == '1') : false,
+					bsDiff: (roamSec && roamSec.steering_rssi_diff) || 25,
+					kick: roamSec ? (roamSec.kick_enabled == '1') : false,
+					kickRssi: (roamSec && roamSec.kick_rssi_low) || -75,
+					roamRssi: (roamSec && roamSec.roam_rssi) || -75
 				},
+				apN: apN,
 				guest: { on: !!(uci.get('wireless', SEC2) || uci.get('wireless', SEC5)), ssid: gs.ssid || GUEST_DEF.ssid, key: gs.key || GUEST_DEF.key, hidden: gs.hidden == '1' },
 				iot: { on: !!uci.get('wireless', IOT), ssid: is.ssid || IOT_DEF.ssid, key: is.key || IOT_DEF.key, hidden: is.hidden == '1' }
 			};
@@ -360,20 +375,72 @@ return view.extend({
 			]);
 			return E('div', { 'class': 'wifi-tabpane' }, [ c ]);
 		};
-		/* P2 漫游 tab：11r/11k 开关（mtwifi 透传面实锤仅这两键；11v/bss_transition 无 dat 映射不提供）。
+		/* P2 漫游 tab：11r/11k 开关 + 11v（UE 引导）。
 		 * 保存走全页「保存并应用」：写 uci wacd.roaming（全局漫游域，sync 链下发到 AP）+ 本机 AP 口直写。 */
 		const roamR = mkSwitch(data.roaming.r);
 		const roamK = mkSwitch(data.roaming.k);
 		const roamV = mkSwitch(data.roaming.v);
+		/* P4 场景预设（家庭五档定案）：N 建议映射 ≤2→home、3-4→home_s、5-8→home_m、9-16→home_l、≥17→enterprise_dense */
+		const ROAM_PRESETS = {
+			home:             { label: T('家庭·1-2', 'Home·1-2'),             kick: false, kickRssi: -75, roam: -75, bs: false, bsDiff: 25 },
+			home_s:           { label: T('家庭·3-4', 'Home·3-4'),             kick: false, kickRssi: -75, roam: -75, bs: false, bsDiff: 25 },
+			home_m:           { label: T('家庭·5-8', 'Home·5-8'),             kick: true,  kickRssi: -80, roam: -72, bs: true,  bsDiff: 25 },
+			home_l:           { label: T('家庭·9-16', 'Home·9-16'),           kick: true,  kickRssi: -78, roam: -68, bs: true,  bsDiff: 15 },
+			enterprise_dense: { label: T('企业·17+ 密集', 'Enterprise·17+'),  kick: true,  kickRssi: -73, roam: -68, bs: true,  bsDiff: 15 },
+			custom:           { label: T('自定义', 'Custom'),                 null: true }
+		};
+		const suggestPreset = n => (n == null) ? null :
+			(n <= 2) ? 'home' : (n <= 4) ? 'home_s' : (n <= 8) ? 'home_m' : (n <= 16) ? 'home_l' : 'enterprise_dense';
+		const roamPreset = mkSel(Object.keys(ROAM_PRESETS).map(k => ({ v: k, label: ROAM_PRESETS[k].label })),
+			data.roaming.preset || suggestPreset(data.apN) || 'custom');
+		const presetHint = E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [
+			(data.apN != null)
+				? T('检测到 ' + data.apN + ' 台在线 AP，建议预设：' + ROAM_PRESETS[suggestPreset(data.apN)].label + '。选择预设即填入下方默认值，手动调整后保存会变为自定义。',
+					'Online APs: ' + data.apN + ', suggested preset: ' + suggestPreset(data.apN) + '.')
+				: T('选择预设即填入下方默认值；手动调整后保存会变为自定义。', 'Pick a preset to fill defaults below; manual changes save as custom.')
+		]);
+		const kickSw = mkSwitch(data.roaming.kick);
+		const kickRssiI = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.kickRssi });
+		const roamRssiI = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.roamRssi });
+		const bsSw = mkSwitch(data.roaming.bs);
+		const bsDiffI = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.bsDiff });
+		/* 预设→控件填充；手动改动任一明细值即回写 custom */
+		const applyPreset = () => {
+			const p = ROAM_PRESETS[roamPreset.value];
+			if (!p || p.null) return;
+			kickSw.set(p.kick); kickRssiI.value = p.kickRssi;
+			roamRssiI.value = p.roam;
+			bsSw.set(p.bs); bsDiffI.value = p.bsDiff;
+		};
+		roamPreset.addEventListener('change', applyPreset);
+		const markCustom = () => { roamPreset.value = 'custom'; };
+		for (const el of [kickSw.btn, kickRssiI, roamRssiI, bsSw.btn, bsDiffI])
+			el.addEventListener('change', markCustom);
+		const presetCard = E('section', { 'class': 'td-card td-sect' }, [
+			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('场景预设', 'Scenario preset')])]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('部署场景', 'Deployment scenario')]), roamPreset]),
+			presetHint,
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('弱信号剔除（踢出信号过弱终端）', 'Weak-signal kick')]), kickSw.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('剔除阈值（dBm）', 'Kick threshold (dBm)')]), kickRssiI]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('漫游触发 RSSI（dBm）', 'Roam trigger RSSI (dBm)')]), roamRssiI])
+		]);
+		const bsCard = E('section', { 'class': 'td-card td-sect' }, [
+			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('频谱引导', 'Band steering')])]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('双频引导（把终端引向信号更好的频段）', 'Steer clients to the better band')]), bsSw.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('引导信号差（dB）', 'Steering RSSI diff (dB)')]), bsDiffI]),
+			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('数值越大引导越积极；预设已按场景给出推荐值。', 'A larger value steers more aggressively; presets provide recommended values.')])
+		]);
 		const roamCard = E('section', { 'class': 'td-card td-sect' }, [
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('快速漫游', 'Fast roaming')])]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11r 快速漫游', '802.11r fast roaming')]), roamR.btn]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11k 射频资源测量', '802.11k radio resource measurement')]), roamK.btn]),
-			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11v BSS 过渡管理', '802.11v BSS transition management')]), roamV.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('UE 引导(802.11v/MBO)', 'UE steering (802.11v/MBO)')]), roamV.btn]),
 			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('开启并保存后自动应用到所有 AP 与本机。少数旧终端可能与 802.11r 不兼容，出现无法连接时先关闭重试。', 'Applied to all APs and this device on save. A few legacy clients are incompatible with 802.11r — turn it off if they fail to connect.')])
 		]);
 		self._ctx.roamR = roamR; self._ctx.roamK = roamK; self._ctx.roamV = roamV;
-		const tabRoam = E('div', { 'class': 'wifi-tabpane' }, [roamCard]);
+		self._ctx.roamPreset = roamPreset; self._ctx.kickSw = kickSw; self._ctx.kickRssiI = kickRssiI;
+		self._ctx.roamRssiI = roamRssiI; self._ctx.bsSw = bsSw; self._ctx.bsDiffI = bsDiffI;
+		const tabRoam = E('div', { 'class': 'wifi-tabpane' }, [presetCard, roamCard, bsCard]);
 		const tabVlan = phPane(T('SSID→VLAN 映射（即将推出）', 'SSID to VLAN Mapping (Coming soon)'),
 			T('各 SSID 的业务 VLAN 绑定将在后续版本提供。', 'Per-SSID service VLAN binding will arrive in a later release.'));
 
@@ -616,12 +683,24 @@ return view.extend({
 		uci.set('wacd', 'roaming', 'ieee80211r', ctx.roamR.get() ? '1' : '0');
 		uci.set('wacd', 'roaming', 'ieee80211k', ctx.roamK.get() ? '1' : '0');
 		uci.set('wacd', 'roaming', 'ieee80211v', ctx.roamV.get() ? '1' : '0');
+		/* P4：场景预设/频谱引导/弱信号剔除/漫游触发（roam_rssi 无驱动映射，仅作策略值存储） */
+		uci.set('wacd', 'roaming', 'preset', ctx.roamPreset.value || 'custom');
+		uci.set('wacd', 'roaming', 'bandsteering', ctx.bsSw.get() ? '1' : '0');
+		uci.set('wacd', 'roaming', 'steering_rssi_diff', String(parseInt(ctx.bsDiffI.value, 10) || 25));
+		uci.set('wacd', 'roaming', 'kick_enabled', ctx.kickSw.get() ? '1' : '0');
+		uci.set('wacd', 'roaming', 'kick_rssi_low', String(parseInt(ctx.kickRssiI.value, 10) || -75));
+		uci.set('wacd', 'roaming', 'roam_rssi', String(parseInt(ctx.roamRssiI.value, 10) || -75));
 		for (const i of uci.sections('wireless', 'wifi-iface')) {
 			if (i.mode != 'ap') continue;
 			uci.set('wireless', i['.name'], 'ieee80211r', ctx.roamR.get() ? '1' : '0');
 			uci.set('wireless', i['.name'], 'ieee80211k', ctx.roamK.get() ? '1' : '0');
 			uci.set('wireless', i['.name'], 'ieee80211v', ctx.roamV.get() ? '1' : '0');
+			/* P4 本机口直写：steeringthresold/kicklow=iwpriv 面（mtwifi 重启窗生效）；bandsteering=chip 级落 wifi-device */
+			uci.set('wireless', i['.name'], 'steeringthresold', ctx.bsSw.get() ? String(parseInt(ctx.bsDiffI.value, 10) || 25) : '0');
+			uci.set('wireless', i['.name'], 'kicklow', ctx.kickSw.get() ? String(parseInt(ctx.kickRssiI.value, 10) || -75) : '0');
 		}
+		for (const r of uci.sections('wireless', 'wifi-device'))
+			uci.set('wireless', r['.name'], 'bandsteering', ctx.bsSw.get() ? '1' : '0');
 
 		return uci.save().then(() => uci.apply(120, false)).then(() => {
 				if (guestOn) {

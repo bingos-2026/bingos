@@ -185,6 +185,9 @@ local function canonical_cfg(c)
 				"r="          .. tostring(c:get("wireless", s[".name"], "ieee80211r") or "0"),
 				"k="          .. tostring(c:get("wireless", s[".name"], "ieee80211k") or "0"),
 				"v="          .. tostring(c:get("wireless", s[".name"], "ieee80211v") or "0"),
+				-- P4 漫游策略包口径：kicklow/steeringthresold 落 iface、bandsteering 落 device，进 canonical hash
+				"kick="       .. tostring(c:get("wireless", s[".name"], "kicklow") or "0"),
+				"steer="      .. tostring(c:get("wireless", s[".name"], "steeringthresold") or "0"),
 			})
 		end
 	end)
@@ -625,18 +628,38 @@ local function apply_config(cfg)
 			end
 			-- P2 漫游域：11r/11k 写到每个受管 AP 口（uci ieee80211r→dat FtSupport、ieee80211k→RRMEnable，
 			-- mtwifi_cfg 源码仅此两条映射；ft_over_ds/ft_psk_generate_local/roaming_trigger 无映射不透传）
+			-- P4 漫游策略包：band_steering→bandsteering(chip 级，落 wifi-device 节→dat BandSteering)+
+			-- steeringthresold(iface，iwpriv 面→Steeringthresold)；weak_signal→kicklow(iface，
+			-- iwpriv 面→KickStaRssiLow)；roaming_trigger.rssi 无驱动映射仅存储不落 uci。
+			-- 11v 映射修正：mtwifi_cfg 已改 bDot11vWNMEnable←ieee80211v（替换 Dot11vMbssid）
 			if type(cfg.roaming) == "table" then
 			local r11 = cfg.roaming.ieee80211r
 			local k11 = cfg.roaming.ieee80211k
 			local v11 = cfg.roaming.ieee80211v
+			local bs = cfg.roaming.band_steering
+			local ws = cfg.roaming.weak_signal
 			local nifs = 0
 			for name in pairs(created) do
 				cursor:set("wireless", name, "ieee80211r", (r11 and r11.enabled) and "1" or "0")
 				cursor:set("wireless", name, "ieee80211k", (k11 and k11.enabled) and "1" or "0")
 				cursor:set("wireless", name, "ieee80211v", (v11 and v11.enabled) and "1" or "0")
+				if ws then
+					cursor:set("wireless", name, "kicklow", (ws.enabled and tostring(ws.kick_rssi_low or -75)) or "0")
+				end
+				if bs then
+					cursor:set("wireless", name, "steeringthresold", (bs.enabled and tostring(bs.rssi_diff or 25)) or "0")
+				end
 				nifs = nifs + 1
 			end
-			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " 11v=" .. tostring(v11 and v11.enabled) .. " -> " .. nifs .. " iface(s)")
+			-- bandsteering 是 chip 级选项（netifd mtwifi.sh device 层 config_add_boolean，
+			-- set_chip_cfg 读 wifi-device 的 cfg.config）——写各 band 的 wifi-device 节
+			if bs then
+				for _, dev in pairs(dev_by_band) do
+					cursor:set("wireless", dev, "bandsteering", bs.enabled and "1" or "0")
+				end
+			end
+			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " 11v=" .. tostring(v11 and v11.enabled)
+				.. " bs=" .. tostring(bs and bs.enabled) .. "/" .. tostring(bs and bs.rssi_diff) .. " kick=" .. tostring(ws and ws.enabled) .. "/" .. tostring(ws and ws.kick_rssi_low) .. " -> " .. nifs .. " iface(s)")
 			-- dat 再生不做：apply 内调 mtwifi_cfg setup 与 netifd teardown 争 /tmp/mtwifi.lock
 			-- 死锁实锤（r21，apply 卡死无 result）——dat 键再生须维护窗口手工执行；
 			-- uci 链已完整，dat 生效时点=下次 wifi/驱动重启窗口。
