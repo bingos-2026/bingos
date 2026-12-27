@@ -273,7 +273,7 @@ local DISC_PORT   = tonumber((cursor:get("wacd", "@discovery[0]", "udp_port"))) 
 -- 广播必须绑定 LAN IP：255.255.255.255 走默认路由会出 WAN（19a 实锤 src=192.168.20.28），
 -- LAN 侧 agent 根本收不到。LAN IP 取 uci network.lan，取不到再 ip 命令兜底
 local DISC_SRC = (cursor:get("network", "lan", "ipaddr")) or
-	(shell("ip -4 addr show br-lan 2>/dev/null"):match("inet%s+(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1",
+	(shell("ip -4 addr show br-lan 2>/dev/null"):match("inet%s+(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1"
 local disc_sock
 local function disc_broadcast()
 	if not disc_sock then
