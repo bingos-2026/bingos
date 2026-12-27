@@ -523,12 +523,29 @@ local function wifi_profile()
 	local roam_r = rc:get("wacd", "roaming", "ieee80211r")
 	local roam_k = rc:get("wacd", "roaming", "ieee80211k")
 	local roam_v = rc:get("wacd", "roaming", "ieee80211v")
+	-- P4（漫游策略包，方案 §2.2b 家庭五档定案）：场景预设+频谱引导+弱信号剔除+漫游触发。
+	-- uci wacd.roaming：preset(home|home_s|home_m|home_l|enterprise_dense|custom)/
+	-- bandsteering(0|1)/steering_rssi_diff/kick_enabled(0|1)/kick_rssi_low/roam_rssi——
+	-- 全部进 profile（desired_hash 计入）。频谱引导：bandsteering→dat BandSteering（chip 级，
+	-- agent 落 wifi-device 节）；steering_rssi_diff→iface steeringthresold（iwpriv 面）。
+	-- 弱信号剔除：kick_enabled+kick_rssi_low→iface kicklow→KickStaRssiLow。roam_rssi 无驱动
+	-- 映射（Trigger Rssi steering 无 uci 通道），仅存储/UI 策略值，如实透传不假装生效。
+	local roam_p = rc:get("wacd", "roaming", "preset") or "custom"
+	local bs_e = rc:get("wacd", "roaming", "bandsteering")
+	local bs_d = tonumber((rc:get("wacd", "roaming", "steering_rssi_diff")))
+	local wk_e = rc:get("wacd", "roaming", "kick_enabled")
+	local wk_r = tonumber((rc:get("wacd", "roaming", "kick_rssi_low")))
+	local rt_r = tonumber((rc:get("wacd", "roaming", "roam_rssi")))
 	prof.roaming = {
 		ieee80211r = { enabled = roam_r == "1" },
 		ieee80211k = { enabled = roam_k == "1" },
-		-- P3（追加需求）：11v——mtwifi_cfg 新增 ieee80211v→dat Dot11vMbssid 映射（ko 内已有
-		-- PeerWNM/BTM 实现仅缺 uci→dat 通道）；默认关（0）= 现网行为
+		-- P3（追加需求）：11v——mtwifi_cfg 新增 ieee80211v→dat bDot11vWNMEnable 映射（r73 修正：
+		-- 旧 Dot11vMbssid 仅 MBSSID 子项，WNM 主开关实为 bDot11vWNMEnable）；默认关（0）= 现网行为
 		ieee80211v = { enabled = roam_v == "1" },
+		preset = roam_p,
+		band_steering = { enabled = bs_e == "1", rssi_diff = bs_d or 25 },
+		weak_signal = { enabled = wk_e == "1", kick_rssi_low = wk_r or -75 },
+		roaming_trigger = { rssi = rt_r or -75 },
 	}
 	-- P3（有线网络域，方案 §2.3 双 VLAN 架构 v2）：管理面 mgmt（proto/vlan，uci wacd.network
 	-- mgmt_proto/mgmt_vlan，默认 dhcp/1=现网 untag 兼容）+ 业务 VLAN 映射 service（交换机纯透传，
@@ -602,7 +619,10 @@ local roam_store_last, roam_store_ts = nil, 0
 local function roaming_store(roam)
 	if type(roam) ~= "table" then return end
 	if (os.time() - roam_store_ts) < 120 then return end
-	local raw = cjson.encode({ version = 1, ieee80211r = roam.ieee80211r, ieee80211k = roam.ieee80211k, ieee80211v = roam.ieee80211v })
+	local raw = cjson.encode({ version = 2,
+		ieee80211r = roam.ieee80211r, ieee80211k = roam.ieee80211k, ieee80211v = roam.ieee80211v,
+		preset = roam.preset, band_steering = roam.band_steering,
+		weak_signal = roam.weak_signal, roaming_trigger = roam.roaming_trigger })
 	if raw == roam_store_last then roam_store_ts = os.time(); return end
 	local tmp = PROFILE_DIR .. "/roaming.json.tmp"
 	writef(tmp, raw)
