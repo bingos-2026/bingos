@@ -637,6 +637,44 @@ local function apply_config(cfg)
 				nifs = nifs + 1
 			end
 			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " 11v=" .. tostring(v11 and v11.enabled) .. " -> " .. nifs .. " iface(s)")
+			-- dat 再生：本平台 netifd wireless 未接管 radio（network.wireless pending=true、
+			-- drv_mtwifi_setup 不跑，真机实锤），wifi reload 不触发 mtwifi_cfg——dat 键
+			-- （FtSupport/RRMEnable/Dot11vMbssid）需按 uci 构造 netifd 等价 JSON 喂
+			-- /sbin/mtwifi_cfg setup 才落盘；11r/11k/11v 同路径。
+			local ddevs, ifn = {}, {}
+			cursor:foreach("wireless", "wifi-device", function(s)
+				ddevs[s[".name"]] = {
+					band = s.band or "2g", channel = s.channel or "auto",
+					htmode = s.htmode or "HT20", txpower = tonumber(s.txpower) or 100,
+					country = s.country or "CN", ifs = {}
+				}
+			end)
+			cursor:foreach("wireless", "wifi-iface", function(s)
+				if s.mode == "ap" and ddevs[s.device] then
+					local n = ifn[s.device] or 0
+					ddevs[s.device].ifs[tostring(n)] = { config = {
+						mode = "ap", ssid = s.ssid or "", encryption = s.encryption or "psk2",
+						key = s.key or "", ieee80211r = cursor:get("wireless", s[".name"], "ieee80211r") or "0",
+						ieee80211k = cursor:get("wireless", s[".name"], "ieee80211k") or "0",
+						ieee80211v = cursor:get("wireless", s[".name"], "ieee80211v") or "0",
+						hidden = s.hidden or "0", wmm = s.wmm or "1"
+					} }
+					ifn[s.device] = n + 1
+				end
+			end)
+			for dev, di in pairs(ddevs) do
+				local cnt = ifn[dev] or 0
+				if cnt > 0 then
+					local f = io.open("/tmp/wac-mtwifi.json", "w")
+					if f then
+						f:write(cjson.encode({ device = dev, config = { band = di.band, channel = di.channel, htmode = di.htmode, txpower = di.txpower, country = di.country }, interfaces = di.ifs }))
+						f:close()
+						os.execute("cat /tmp/wac-mtwifi.json | /sbin/mtwifi_cfg setup >/dev/null 2>&1")
+						os.remove("/tmp/wac-mtwifi.json")
+					end
+				end
+			end
+			log("apply_config: dat sync via mtwifi_cfg done")
 			end
 			-- P3：per-AP 管理 IP（lan 口，58q 定案 AP 管理 IP 落 lan 不是 wan；wacd merge_for 已把
 			-- per-ap network.lan 覆盖映射成 {mode/ipaddr/netmask/gateway/dns1/dns2}）。危险变更：
