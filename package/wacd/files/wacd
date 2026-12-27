@@ -273,7 +273,7 @@ local DISC_PORT   = tonumber((cursor:get("wacd", "@discovery[0]", "udp_port"))) 
 -- 广播必须绑定 LAN IP：255.255.255.255 走默认路由会出 WAN（19a 实锤 src=192.168.20.28），
 -- LAN 侧 agent 根本收不到。LAN IP 取 uci network.lan，取不到再 ip 命令兜底
 local DISC_SRC = (cursor:get("network", "lan", "ipaddr")) or
-	(shell("ip -4 addr show br-lan 2>/dev/null"):match("inet%s+(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1"
+	(shell("ip -4 addr show br-lan 2>/dev/null"):match("inet%s+(%d+%.%d+%.%d+%.%d+)")) or "192.168.1.1",
 local disc_sock
 local function disc_broadcast()
 	if not disc_sock then
@@ -1024,7 +1024,10 @@ local function self_ap(now)
 	-- LAN 为 DHCP 时 uci 无 ipaddr 选项，旧逻辑落到硬编码兜底 192.168.1.1（上游网关地址，
 	-- 台账实锤误显）。走 shell ubus 而非 conn:call——conn 的 local 声明在本函数之后
 	-- （58d 坑：函数体引用后置 local 会落空成 global nil），shell 通道无此坑。
-	local ip = (shell("ubus call network.interface.lan status 2>/dev/null"):match('"ipv4%-address":%s*%[%s*%{%s*"address":%s*"([^"]+)"'))
+	-- F7（QA 20261227）：台账 ip 应为管理面真实地址（用户定案 WAC self=192.168.20.43）——
+	-- 优先 wan 口 ipv4（AC 管理上联），取不到再 lan 口 ifstatus/uci 兜底
+	local ip = (shell("ubus call network.interface.wan status 2>/dev/null"):match('"address"%s*:%s*"(%d+%.%d+%.%d+%.%d+)"'))
+	if not ip then ip = (shell("ubus call network.interface.lan status 2>/dev/null"):match('"ipv4%-address":%s*%[%s*%{%s*"address":%s*"([^"]+)"')) end
 	if not ip then ip = (cursor:get("network", "lan", "ipaddr")) or "" end
 	local mac = (shell("cat /sys/class/net/br-lan/address")):gsub("%s+", "")
 	if mac == "" or not mac:match("^%x%x:") then mac = (shell("cat /sys/class/net/eth0/address")):gsub("%s+", "") end
