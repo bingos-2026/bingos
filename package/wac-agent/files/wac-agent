@@ -509,6 +509,7 @@ local function apply_config(cfg)
 	local net_dom = (type(cfg.lan) == "table")
 		or (type(cfg.network) == "table" and (cfg.network.service ~= nil or cfg.network.mgmt ~= nil or cfg.network.lan ~= nil))
 	if net_dom then net_rollback_arm(300, true) end
+	local net_cli_lists, net_brports, net_dns = {}, {}, nil
 
 	-- 合并：58q13——wipe 全部非 fallback 口（出厂遗留+旧受管+STA/WDS 客户端口一并清），
 	-- 出厂主口原位复用为受管主人口（改 SSID 不换 section 名、不新增接口），
@@ -562,18 +563,20 @@ local function apply_config(cfg)
 		cursor:foreach("network", "interface", function(s) if (s[".name"] or ""):match("^wac_svc_") then del_if[#del_if + 1] = s[".name"] end end)
 		for _, n in ipairs(del_bv) do cursor:delete("network", n) end
 		for _, n in ipairs(del_if) do cursor:delete("network", n) end
+		local cli_list = {}
 		for role, sv in pairs(svc) do
 			local vid = tonumber((sv and sv.vlan) or (type(sv) == "number" and sv) or nil)
 			if vid and vid > 0 and vid < 4094 and #brports > 0 then
 				local bv = "wac_bv_" .. vid
-				local tp = {}
-				for _, p in ipairs(brports) do tp[#tp + 1] = p .. ":t" end
+				-- list 选项端口表：libuci.so Lua 绑定无 add_list 且 set 表值静默丢弃（实锤）——
+				-- bridge-vlan 段主体走 cursor（随 commit 落盘），ports 列表在 commit 后用
+				-- uci CLI add_list 补写再 CLI commit（CLI delta 只含 list 项，无冲突面）
 				cursor:delete("network", bv)
 				cursor:set("network", bv, "bridge-vlan")
 				cursor:set("network", bv, "device", "br-lan")
 				cursor:set("network", bv, "vlan", tostring(vid))
 				cursor:set("network", bv, "managed", "1")
-				cursor:add_list("network", bv, "ports", tp)
+				cli_list[#cli_list + 1] = bv
 				local ifn = "wac_svc_" .. tostring(role)
 				cursor:delete("network", ifn)
 				cursor:set("network", ifn, "interface")
@@ -581,8 +584,12 @@ local function apply_config(cfg)
 				cursor:set("network", ifn, "proto", "none")
 				cursor:set("network", ifn, "managed", "1")
 				svc_netref[role] = ifn
-				log("apply_config: service vlan " .. tostring(role) .. "=" .. vid .. " (br-lan." .. vid .. ", tagged: " .. table.concat(tp, ",") .. ")")
+				log("apply_config: service vlan " .. tostring(role) .. "=" .. vid .. " (br-lan." .. vid .. ", tagged: " .. table.concat(brports, ",") .. ")")
 			end
+		end
+		if #cli_list > 0 then
+			net_cli_lists = cli_list
+			net_brports = brports
 		end
 	end
 	local created = {}
@@ -641,7 +648,7 @@ local function apply_config(cfg)
 					local dns = {}
 					if w.dns1 and w.dns1 ~= "" then dns[#dns + 1] = tostring(w.dns1) end
 					if w.dns2 and w.dns2 ~= "" then dns[#dns + 1] = tostring(w.dns2) end
-					if #dns > 0 then cursor:set("network", "lan", "dns", dns) end
+					if #dns > 0 then net_dns = dns end
 				end
 				log("apply_config: lan " .. mode .. (mode == "static" and (" " .. tostring(w.ipaddr) .. "/" .. tostring(w.netmask) .. " gw " .. tostring(w.gateway)) or ""))
 			end
@@ -649,6 +656,25 @@ local function apply_config(cfg)
 			-- 58q11 实锤——显式 ifup lan；随后 agent 自杀重启，procd 拉起按新地址重连）
 			if net_dom then
 				cursor:commit("network")
+				-- ports/dns 等 list 项 CLI add_list 补写（libuci.so 无 add_list，set 表值静默丢——实锤）：
+				-- cursor commit 先落段主体，再 CLI delta 只含 list 项，uci commit network 收口
+				if #net_cli_lists > 0 then
+					local cl = "uci -q commit network; true"
+					for _, bv in ipairs(net_cli_lists) do
+						for _, p in ipairs(net_brports) do
+							cl = cl .. "; uci -q add_list network." .. bv .. ".ports='" .. p .. ":t'"
+						end
+					end
+					if net_dns then
+						for _, d in ipairs(net_dns) do cl = cl .. "; uci -q add_list network.lan.dns='" .. d .. "'" end
+					end
+					os.execute(cl .. "; uci -q commit network")
+					log("apply_config: list options via CLI add_list (bridge-vlan x" .. #net_cli_lists .. (net_dns and ", lan dns" or "") .. ")")
+				elseif net_dns then
+					local cl = "uci -q commit network"
+					for _, d in ipairs(net_dns) do cl = cl .. "; uci -q add_list network.lan.dns='" .. d .. "'" end
+					os.execute(cl .. "; uci -q commit network")
+				end
 				os.execute("/etc/init.d/network reload >/dev/null 2>&1; ifup lan >/dev/null 2>&1")
 				restart_pending = true
 			end
@@ -1109,7 +1135,13 @@ client.ON_MESSAGE = function(mid, topic, payload, qos, retain)
 	end
 	if topic == base_t .. "/" .. sn .. "/cmd" then
 		local okh, err = pcall(handle_cmd, topic, payload)
-		if not okh then event("handler_error", tostring(err)) end
+		if not okh then
+			-- P3 实锤：apply 中途 Lua error 会把 applying 旗留在 true，后续 config 全部排队
+			-- 30s 后丢弃（add_list 缺方法实锤）——pcall 兜底清旗+补发 handler_error 事件
+			applying = false
+			event("handler_error", tostring(err))
+			log("handle_cmd error: " .. tostring(err))
+		end
 	end
 end
 
