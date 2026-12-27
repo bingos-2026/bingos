@@ -50,6 +50,10 @@ done
 [ -z "$MODEL_OK" ] && { echo "未知型号: $DEV（注册表: ${MODELS[*]%%|*}）"; exit 1; }
 BRANCH="${BR_BASE}_${LINE}"
 OTHER=""
+case "$LINE" in
+  WAC) OTHER=WR3000K_V2_PADA_WAP ;;
+  WAP) OTHER=WR3000K_V2_PADA_WAC ;;
+esac
 
 case "$LINE" in
   WAC) PKGS="wacd wac-agent luci-theme-bingo" ;;
@@ -84,6 +88,10 @@ CFG=scripts/configs/$DEV-$LINE.config
 git show "$BRANCH":.config > "$CFG"
 cp "$CFG" .config
 make defconfig > /dev/null 2>&1
+# 归档自动同步（.config 已入 commit 而归档未跟时,此处自动 commit 防脏检查拦死——P3 实锤）
+if ! git diff --quiet "$CFG" 2>/dev/null; then
+  git add "$CFG" && git commit -m "release: 同步$LINE归档config(自动跟分支.config)" >/dev/null && ok "归档已自动同步: $CFG"
+fi
 ok "标准化 .config=$CFG ($(wc -l < $CFG) 行)"
 # config 层面线校验
 case "$LINE" in
