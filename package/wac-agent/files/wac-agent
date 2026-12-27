@@ -532,8 +532,12 @@ local function apply_config(cfg)
 		end
 	end)
 	local removed = 0
+	-- F6：结构比对基准必须在 wipe 之前取（cursor 是进程内存态，wipe 后 foreach 读到的
+	-- 已是重建后集合，错在 reload 段取会把「增删」误判成「仅值变更」——20261227 实测）
+	local pre_wipe = {}
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if not s.fallback then
+			pre_wipe[s[".name"]] = true
 			cursor:delete("wireless", s[".name"])
 			removed = removed + 1
 		end
@@ -652,10 +656,7 @@ local function apply_config(cfg)
 		-- F6（QA 20261227 P3）：增量 reload——受管段名集合与下发期望完全一致（仅值变更）时
 		-- 走 wifi reload（mtwifi reload 对 iface 参数变更有效且 dat 会再生，漫游面 QA 实测）；
 		-- iface 增删（段名集合变化）仍必须整机重启（reload 不支持增删，实锤）
-		local expected, pre_wipe = {}, {}
-		cursor:foreach("wireless", "wifi-iface", function(s)
-			if not s.fallback then pre_wipe[s[".name"]] = true end
-		end)
+		local expected = {}
 		for i, w in ipairs(cfg.wlan or {}) do
 			local dev = dev_by_band[w.band or w.radio or ""]
 			if dev then
