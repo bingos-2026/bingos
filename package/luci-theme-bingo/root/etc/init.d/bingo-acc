@@ -32,8 +32,8 @@ start() {
 	chmod 755 /usr/libexec/bingo-vpn-keepalive.sh 2>/dev/null
 	touch /etc/crontabs/root
 	# 20261223 用户定案：VPN 未开启(auto_reconnect≠1)时保活脚本不运行——双向幂等：
-	# 满足条件注册、不满足删行；vpn.js 保存后 restart 本 init 即同步 crontab。
-	# WAP 线 VPN 已裁剪（段不存在）天然走删行分支。脚本头 auto_reconnect 守门兜底保留。
+	# 满足条件注册、不满足删行（与 Bingo_WAC 68e854b 同源）；WAP 线 VPN 已裁剪（段不存在）
+	# 天然走删行分支。脚本头 auto_reconnect 守门兜底保留。
 	if [ "$(uci -q get network.vpn.auto_reconnect)" = "1" ]; then
 		grep -q bingo-vpn-keepalive /etc/crontabs/root || echo "* * * * * /usr/libexec/bingo-vpn-keepalive.sh" >> /etc/crontabs/root
 	else

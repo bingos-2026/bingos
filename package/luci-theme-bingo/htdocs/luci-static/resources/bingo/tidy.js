@@ -172,29 +172,10 @@ function scan(view) {
 	/* 状态页「网络」区块：不再整体移除——由下方状态卡接管（概览四格 + 接口状态卡，
 	 * 卡片挂在区块 .cbi-section 内、内容容器之前，stock 内容隐藏保留标题） */
 
-<<<<<<< HEAD
 	/* 已分配的 DHCP 租约：设备页有完整列表，状态页不再重复 */
 	secs().filter(s => /租约|Lease/i.test(titleOf(s))).forEach(s => s.remove());
 	/* 独立「端口状态」区块已并入「有线接口」页（端口图标条 + 详情行 + hover 统计），原区块删除 */
 	secs().filter(s => /端口状态|Port status/i.test(titleOf(s))).forEach(s => s.remove());
-=======
-		/* 卡片容器挂在 netSec（网络区块）内、stock 内容容器（body）之前：netSec 位于「存储」区块之后，
-		 * 位置天然正确；stock 轮询只 dom.content 更新 body 内容、不碰 netSec 与容器，卡片不会被冲掉；
-		 * netSec 的 h3「网络」标题 + .cbi-section 卡片外观即卡片的标题与外壳 */
-		let host = netHost;
-		if (!host || !host.isConnected) {
-			host = document.getElementById('td-status');
-			if (!host) {
-				host = E('div', { id: 'td-status' });
-				if (body) netSec.insertBefore(host, body);
-				else netSec.appendChild(host);
-			}
-			netHost = host;
-		}
-		/* 隐藏 stock 原始网络内容（保留 h3 标题作卡片标题），显示我们的卡片 */
-		if (body) body.style.display = 'none';
-		netSec.style.display = '';
->>>>>>> 24d9536cc30 (状态页布局修复：网络卡片挂回网络区块(存储下方) + mtwifi-cfg/wapp/luci-app 编入镜像修复无线卡片缺失)
 
 	/* 状态页「无线」区块：保留，由下方「无线用途标注」块加用途小字（详情仍在「无线接口」页） */
 

@@ -19,8 +19,6 @@
 const T = td.T, esc = td.esc;
 const callWlStatus = rpc.declare({ object: 'network.wireless', method: 'status', expect: { '': {} } });
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: ['command', 'params'], expect: {} });
-/* 58q10：模板即时同步——保存成功后主动触发 wacd sync（绕过 selfheal 300s/600s 周期） */
-const callSync = rpc.declare({ object: 'wacd', method: 'sync', params: ['force'], expect: { '': {} } });
 
 const SEC2 = 'wifi_guest2g', SEC5 = 'wifi_guest5g', IOT = 'wifi_iot';
 const GUEST_DEF = { ssid: 'Openwrt-Guest', key: '9876543210' };
@@ -113,9 +111,8 @@ return view.extend({
 			L.resolveDefault(uci.load('dhcp'), null),
 			L.resolveDefault(uci.load('firewall'), null),
 			L.resolveDefault(uci.load('bingo'), null),
-			L.resolveDefault(uci.load('wacd'), null),
 			L.resolveDefault(callWlStatus(), {})
-		]).then(([, , , , , , st]) => {
+		]).then(([, , , , , st]) => {
 			const bands = [];
 			for (const b of BANDS) {
 				let radio = null;
@@ -149,8 +146,8 @@ return view.extend({
 			const r0 = uci.sections('wireless', 'wifi-device')[0];
 			const gs = uci.get('wireless', SEC2) || uci.get('wireless', SEC5) || {};
 			const is = uci.get('wireless', IOT) || {};
-			/* P2 漫游域：uci wacd.roaming（全局）为准；无该段时回退读本机 AP 口的 uci 值 */
-			const roamSec = uci.get('wacd', 'roaming');
+			/* P2 漫游域（WAP 线无 wacd）：值读本机 AP 口 uci；被 WAC 管理时整页已被管锁锁定，
+			 * 实际值由 WAC 下发到各 AP 口 */
 			const roamFallback = key => {
 				for (const i of uci.sections('wireless', 'wifi-iface'))
 					if (i.mode == 'ap' && i[key] != null) return i[key] == '1';
@@ -163,6 +160,8 @@ return view.extend({
 				iotOn: !!uci.get('wireless', IOT),
 				merge: !!(sid2 && sid5 && sid5.on && sid2.on && sid2.ssid && sid2.ssid === sid5.ssid && sid2.key === sid5.key),
 				roaming: {
+					r: roamFallback('ieee80211r'),
+					k: roamFallback('ieee80211k')
 					r: roamSec ? (roamSec.ieee80211r == '1') : roamFallback('ieee80211r'),
 					k: roamSec ? (roamSec.ieee80211k == '1') : roamFallback('ieee80211k'),
 					v: roamSec ? (roamSec.ieee80211v == '1') : roamFallback('ieee80211v')
@@ -361,7 +360,8 @@ return view.extend({
 			return E('div', { 'class': 'wifi-tabpane' }, [ c ]);
 		};
 		/* P2 漫游 tab：11r/11k 开关（mtwifi 透传面实锤仅这两键；11v/bss_transition 无 dat 映射不提供）。
-		 * 保存走全页「保存并应用」：写 uci wacd.roaming（全局漫游域，sync 链下发到 AP）+ 本机 AP 口直写。 */
+		 * WAP 线无 wacd：保存仅写本机 AP 口（uci ieee80211r/ieee80211k）；被 WAC 管理时被管锁禁保存，
+		 * 漫游由 WAC 全局漫游域下发（wacd.roaming → sync 链 → agent 落到各 AP 口）。 */
 		const roamR = mkSwitch(data.roaming.r);
 		const roamK = mkSwitch(data.roaming.k);
 		const roamV = mkSwitch(data.roaming.v);
@@ -369,6 +369,7 @@ return view.extend({
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('快速漫游', 'Fast roaming')])]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11r 快速漫游', '802.11r fast roaming')]), roamR.btn]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11k 射频资源测量', '802.11k radio resource measurement')]), roamK.btn]),
+			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('开启并保存后应用于本机。少数旧终端可能与 802.11r 不兼容，出现无法连接时先关闭重试。', 'Applied to this device on save. A few legacy clients are incompatible with 802.11r — turn it off if they fail to connect.')])
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('802.11v BSS 过渡管理', '802.11v BSS transition management')]), roamV.btn]),
 			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('开启并保存后自动应用到所有 AP 与本机。少数旧终端可能与 802.11r 不兼容，出现无法连接时先关闭重试。', 'Applied to all APs and this device on save. A few legacy clients are incompatible with 802.11r — turn it off if they fail to connect.')])
 		]);
@@ -427,7 +428,7 @@ return view.extend({
 		return E('div', { 'class': 'td-wifi' }, [
 			E('div', { 'class': 'td-head' }, [
 				E('h1', {}, [T('Wi-Fi', 'Wi-Fi')]),
-				E('small', {}, [T('主人网络、访客网络、物联网与射频设置集中管理，改完点底部「保存并应用」。本页为 Wi-Fi 模板配置，保存后自动同步到所有 AP。', 'Main, guest and IoT Wi-Fi plus RF settings in one place — save once at the bottom. This is the Wi-Fi template; changes sync to all APs automatically.')])
+				E('small', {}, [T('主人网络、访客网络、物联网与射频设置集中管理，改完点底部「保存并应用」。', 'Main, guest and IoT Wi-Fi plus RF settings in one place — save once at the bottom.')])
 			]),
 			tabBar,
 			...panes,
@@ -499,7 +500,7 @@ return view.extend({
 			return (p == 'NOHT') ? 'NOHT' : (p + x.bwS.value);
 		};
 
-		return uci.load(['wireless', 'network', 'dhcp', 'firewall', 'bingo', 'wacd']).then(() => {
+		return uci.load(['wireless', 'network', 'dhcp', 'firewall', 'bingo']).then(() => {
 			/* ---- 主人网络：国家码 + 频段开关 + SSID/密码/加密 ---- */
 			for (const r of uci.sections('wireless', 'wifi-device'))
 				uci.set('wireless', r['.name'], 'country', ctx.ccS.value);
@@ -611,6 +612,7 @@ return view.extend({
 				uci.remove('firewall', 'fwd_guest');
 			}
 
+			/* ---- 漫游：仅写本机 AP 口（WAP 线无 wacd，无全局漫游域/sync 链） ---- */
 			/* ---- 漫游：uci wacd.roaming 全局域（wacd sync 链下发到各 AP）+ 本机 AP 口直写（空口即生效） ---- */
 		if (!uci.get('wacd', 'roaming')) uci.add('wacd', 'roaming', 'roaming');
 		uci.set('wacd', 'roaming', 'ieee80211r', ctx.roamR.get() ? '1' : '0');
@@ -632,8 +634,6 @@ return view.extend({
 				}
 				document.getElementById('wifi-result').innerHTML =
 					'<div class="alert-message info"><h4>' + esc(T('已保存，正在应用…', 'Saved, applying…')) + '</h4></div>';
-				/* 58q10：uci 落盘后延迟触发模板即时同步（等 wireless reload 后 profile 稳定） */
-				window.setTimeout(() => { L.resolveDefault(callSync('1'), null); }, 8000);
 				if (td.refreshChangesIndicator) td.refreshChangesIndicator();
 			}).catch(e => td.toast(T('应用失败：', 'Apply failed: ') + (e && e.message ? e.message : e)));
 		});
