@@ -524,6 +524,9 @@ local function apply_config(cfg)
 	-- 第一个门块内，第二个门块（508 行重建段）里引用成全局 nil → apply 带 wlan 即崩
 	-- （attempt to index global 'main_by_band'，procd crash loop 实锤）
 	local main_by_band = {}
+	-- F6：结构比对基准（须在 wipe 前取、且在函数作用域声明——wipe 门块在本函数提前 end，
+	-- 门块内 local 出不了块，reload 段会读成全局 nil 崩 apply，20261227 procd traceback 实锤）
+	local pre_wipe = {}
 	if cfg.wlan ~= nil then
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if (s.mode or "ap") == "ap" and not s.fallback then
@@ -532,9 +535,6 @@ local function apply_config(cfg)
 		end
 	end)
 	local removed = 0
-	-- F6：结构比对基准必须在 wipe 之前取（cursor 是进程内存态，wipe 后 foreach 读到的
-	-- 已是重建后集合，错在 reload 段取会把「增删」误判成「仅值变更」——20261227 实测）
-	local pre_wipe = {}
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if not s.fallback then
 			pre_wipe[s[".name"]] = true
