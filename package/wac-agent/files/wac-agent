@@ -835,7 +835,7 @@ net_rollback_arm = function(sec, with_tar)
 	if with_tar then
 		os.execute("cd / && tar -czf " .. ROLLBACK_TAR .. " etc/config/network etc/config/wireless 2>/dev/null")
 	end
-	writef(NETWD, tostring(os.time() + sec) .. "\n")
+	writef(NETWD, tostring(os.time() + sec) .. " " .. tostring(os.time()) .. "\n")
 	local f = io.open("/tmp/wac-netwd.sh", "w")
 	if f then
 		f:write("#!/bin/sh\nsleep " .. math.floor(sec + 5) .. "\n[ -f " .. NETWD .. " ] || exit 0\n" ..
@@ -1282,8 +1282,11 @@ do
 	local wd = readf(NETWD)
 	if wd then
 		local dl = tonumber((wd:match("^(%d+)"))) or 0
-		if connected then
-			net_rollback_disarm("mqtt online after network apply")
+		local armed = tonumber((wd:match("^%d+%s+(%d+)"))) or 0
+		if connected and (os.time() - armed) >= 60 then
+			-- 自清门：距 arm ≥60s 才认成功——apply 后旧进程重启前 mqtt 尚在的窗口不能算
+			-- （IP 变更后连接是断是活未定，过早自清 = 兜底失效；重启新进程重连上来才算过）
+			net_rollback_disarm("mqtt online 60s+ after network apply")
 		elseif os.time() >= dl then
 			os.remove(NETWD)
 			os.execute("cd / && tar -xzf " .. ROLLBACK_TAR .. " 2>/dev/null; rm -f " .. DIR .. "/desired.json; " ..
