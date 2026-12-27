@@ -184,6 +184,7 @@ local function canonical_cfg(c)
 				-- P2 漫游域口径同步：11r/11k 落在 iface 节，进 canonical hash（旧 applied 缓存失配 → 首次 apply 一次，可接受）
 				"r="          .. tostring(c:get("wireless", s[".name"], "ieee80211r") or "0"),
 				"k="          .. tostring(c:get("wireless", s[".name"], "ieee80211k") or "0"),
+				"v="          .. tostring(c:get("wireless", s[".name"], "ieee80211v") or "0"),
 			})
 		end
 	end)
@@ -627,13 +628,15 @@ local function apply_config(cfg)
 			if type(cfg.roaming) == "table" then
 			local r11 = cfg.roaming.ieee80211r
 			local k11 = cfg.roaming.ieee80211k
+			local v11 = cfg.roaming.ieee80211v
 			local nifs = 0
 			for name in pairs(created) do
 				cursor:set("wireless", name, "ieee80211r", (r11 and r11.enabled) and "1" or "0")
 				cursor:set("wireless", name, "ieee80211k", (k11 and k11.enabled) and "1" or "0")
+				cursor:set("wireless", name, "ieee80211v", (v11 and v11.enabled) and "1" or "0")
 				nifs = nifs + 1
 			end
-			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " -> " .. nifs .. " iface(s)")
+			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " 11v=" .. tostring(v11 and v11.enabled) .. " -> " .. nifs .. " iface(s)")
 			end
 			-- P3：per-AP 管理 IP（lan 口，58q 定案 AP 管理 IP 落 lan 不是 wan；wacd merge_for 已把
 			-- per-ap network.lan 覆盖映射成 {mode/ipaddr/netmask/gateway/dns1/dns2}）。危险变更：
