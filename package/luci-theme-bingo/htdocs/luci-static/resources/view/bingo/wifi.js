@@ -178,10 +178,16 @@ return view.extend({
 					bs: roamSec ? (roamSec.bandsteering == '1') : false,
 					bsDiff: (roamSec && roamSec.steering_rssi_diff) || 25,
 					kick: roamSec ? (roamSec.kick_enabled == '1') : false,
-					kickRssi: (roamSec && roamSec.kick_rssi_low) || -75,
+					kickRssi2: (roamSec && roamSec.kick_rssi_low_2g) || -75,
+					kickRssi5: (roamSec && roamSec.kick_rssi_low_5g) || -75,
 					roamRssi: (roamSec && roamSec.roam_rssi) || -75
 				},
 				apN: apN,
+				/* SSID↔VLAN 绑定（三网络卡片内下拉；候选 untag/10/30/40 按方案 §2.2b 定案） */
+				vlan: {
+					guest: (gs && gs.vlan_id) || '30',
+					iot: (is && is.vlan_id) || ''
+				},
 				guest: { on: !!(uci.get('wireless', SEC2) || uci.get('wireless', SEC5)), ssid: gs.ssid || GUEST_DEF.ssid, key: gs.key || GUEST_DEF.key, hidden: gs.hidden == '1' },
 				iot: { on: !!uci.get('wireless', IOT), ssid: is.ssid || IOT_DEF.ssid, key: is.key || IOT_DEF.key, hidden: is.hidden == '1' }
 			};
@@ -310,6 +316,24 @@ return view.extend({
 		}
 		const tabRf = E('div', { 'class': 'wifi-tabpane' }, rfCards);
 
+		/* SSID↔VLAN 绑定候选（方案 §2.2b 定案：untag/10/30/40 自定；不开独立卡片/tab） */
+		const VLAN_OPTS = [
+			{ v: '',  label: T('不隔离（untag 主网）', 'Untag main') },
+			{ v: '10', label: T('VLAN 10', 'VLAN 10') },
+			{ v: '30', label: T('VLAN 30', 'VLAN 30') },
+			{ v: '40', label: T('VLAN 40', 'VLAN 40') }
+		];
+		/* 主人网络：每张频段卡内一个 VLAN 下拉（按 band 独立绑定） */
+		for (const x of self._ctx.bands) {
+			const cur = (x.iface && x.iface.vlan_id) || '';
+			const vlanS = mkSel(VLAN_OPTS, cur);
+			x.vlanS = vlanS;
+			x.basic.appendChild(E('div', { 'class': 'net-f' }, [E('label', {}, [T('业务 VLAN', 'Service VLAN')]), vlanS]));
+		}
+		const gVlanS = mkSel(VLAN_OPTS, data.vlan.guest);   /* 访客卡片默认预选业务 VLAN 30 */
+		const iVlanS = mkSel(VLAN_OPTS, data.vlan.iot);
+		self._ctx.gVlanS = gVlanS; self._ctx.iVlanS = iVlanS;
+
 		/* ================= 访客网络卡 ================= */
 		const gOn = mkSwitch(data.guest.on);
 		const gSsid = E('input', { 'class': 'net-i', value: data.guest.ssid });
@@ -319,7 +343,8 @@ return view.extend({
 		const gParam = E('div', {}, [
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('访客 Wi-Fi 名称', 'Guest SSID')]), gSsid]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('访客 Wi-Fi 密码（8–63 位）', 'Guest key')]), gKey]),
-			E('div', { 'class': 'net-f' }, [E('label', {}, [T('SSID 广播', 'Broadcast')]), gHid.btn])
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('SSID 广播', 'Broadcast')]), gHid.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('业务 VLAN', 'Service VLAN')]), gVlanS])
 		]);
 		const gCardMain = E('section', { 'class': 'td-card td-sect' }, [
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('访客网络', 'Guest Network')])]),
@@ -341,7 +366,8 @@ return view.extend({
 		const iParam = E('div', {}, [
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('物联网 Wi-Fi 名称', 'IoT SSID')]), iSsid]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('物联网 Wi-Fi 密码（8–63 位）', 'IoT key')]), iKey]),
-			E('div', { 'class': 'net-f' }, [E('label', {}, [T('隐藏名称', 'Hide SSID')]), iHid.btn])
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('隐藏名称', 'Hide SSID')]), iHid.btn]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('业务 VLAN', 'Service VLAN')]), iVlanS])
 		]);
 		const iCardMain = E('section', { 'class': 'td-card td-sect' }, [
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('物联网 Wi-Fi', 'IoT Wi-Fi')])]),
@@ -400,7 +426,9 @@ return view.extend({
 				: T('选择预设即填入下方默认值；手动调整后保存会变为自定义。', 'Pick a preset to fill defaults below; manual changes save as custom.')
 		]);
 		const kickSw = mkSwitch(data.roaming.kick);
-		const kickRssiI = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.kickRssi });
+		/* 20261227 定案：剔除阈值 2.4G/5G 分开（双输入框，预设同时填充两值） */
+		const kickRssiI2 = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.kickRssi2 });
+		const kickRssiI5 = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.kickRssi5 });
 		const roamRssiI = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.roamRssi });
 		const bsSw = mkSwitch(data.roaming.bs);
 		const bsDiffI = E('input', { 'class': 'net-i', 'type': 'number', 'value': data.roaming.bsDiff });
@@ -408,20 +436,21 @@ return view.extend({
 		const applyPreset = () => {
 			const p = ROAM_PRESETS[roamPreset.value];
 			if (!p || p.null) return;
-			kickSw.set(p.kick); kickRssiI.value = p.kickRssi;
+			kickSw.set(p.kick); kickRssiI2.value = p.kickRssi; kickRssiI5.value = p.kickRssi;
 			roamRssiI.value = p.roam;
 			bsSw.set(p.bs); bsDiffI.value = p.bsDiff;
 		};
 		roamPreset.addEventListener('change', applyPreset);
 		const markCustom = () => { roamPreset.value = 'custom'; };
-		for (const el of [kickSw.btn, kickRssiI, roamRssiI, bsSw.btn, bsDiffI])
+		for (const el of [kickSw.btn, kickRssiI2, kickRssiI5, roamRssiI, bsSw.btn, bsDiffI])
 			el.addEventListener('change', markCustom);
 		const presetCard = E('section', { 'class': 'td-card td-sect' }, [
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('场景预设', 'Scenario preset')])]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('部署场景', 'Deployment scenario')]), roamPreset]),
 			presetHint,
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('弱信号剔除（踢出信号过弱终端）', 'Weak-signal kick')]), kickSw.btn]),
-			E('div', { 'class': 'net-f' }, [E('label', {}, [T('剔除阈值（dBm）', 'Kick threshold (dBm)')]), kickRssiI]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('剔除阈值 2.4G（dBm）', 'Kick threshold 2.4G (dBm)')]), kickRssiI2]),
+			E('div', { 'class': 'net-f' }, [E('label', {}, [T('剔除阈值 5G（dBm）', 'Kick threshold 5G (dBm)')]), kickRssiI5]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('漫游触发 RSSI（dBm）', 'Roam trigger RSSI (dBm)')]), roamRssiI])
 		]);
 		const bsCard = E('section', { 'class': 'td-card td-sect' }, [
@@ -438,11 +467,10 @@ return view.extend({
 			E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [T('开启并保存后自动应用到所有 AP 与本机。少数旧终端可能与 802.11r 不兼容，出现无法连接时先关闭重试。', 'Applied to all APs and this device on save. A few legacy clients are incompatible with 802.11r — turn it off if they fail to connect.')])
 		]);
 		self._ctx.roamR = roamR; self._ctx.roamK = roamK; self._ctx.roamV = roamV;
-		self._ctx.roamPreset = roamPreset; self._ctx.kickSw = kickSw; self._ctx.kickRssiI = kickRssiI;
+		self._ctx.roamPreset = roamPreset; self._ctx.kickSw = kickSw; self._ctx.kickRssiI2 = kickRssiI2; self._ctx.kickRssiI5 = kickRssiI5;
 		self._ctx.roamRssiI = roamRssiI; self._ctx.bsSw = bsSw; self._ctx.bsDiffI = bsDiffI;
 		const tabRoam = E('div', { 'class': 'wifi-tabpane' }, [presetCard, roamCard, bsCard]);
-		const tabVlan = phPane(T('SSID→VLAN 映射（即将推出）', 'SSID to VLAN Mapping (Coming soon)'),
-			T('各 SSID 的业务 VLAN 绑定将在后续版本提供。', 'Per-SSID service VLAN binding will arrive in a later release.'));
+		/* SSID↔VLAN 绑定已内嵌三张网络卡片（20261227 定案），独立 VLAN 映射 tab 撤销 */
 
 		/* ================= 卡片切换（默认主人网络） ================= */
 		const TABS = [
@@ -450,8 +478,7 @@ return view.extend({
 			{ id: 'guest', label: T('访客网络', 'Guest Network'), pane: tabGuest },
 			{ id: 'iot',   label: T('物联网', 'IoT'), pane: tabIot },
 			{ id: 'rf',    label: T('射频设置', 'RF Settings'), pane: tabRf },
-			{ id: 'roam',  label: T('漫游', 'Roaming'), pane: tabRoam },
-			{ id: 'vlan',  label: T('VLAN 映射', 'VLAN Mapping'), pane: tabVlan }
+			{ id: 'roam',  label: T('漫游', 'Roaming'), pane: tabRoam }
 		];
 		const tabBtns = [], panes = [];
 		const showTab = id => {
@@ -688,16 +715,28 @@ return view.extend({
 		uci.set('wacd', 'roaming', 'bandsteering', ctx.bsSw.get() ? '1' : '0');
 		uci.set('wacd', 'roaming', 'steering_rssi_diff', String(parseInt(ctx.bsDiffI.value, 10) || 25));
 		uci.set('wacd', 'roaming', 'kick_enabled', ctx.kickSw.get() ? '1' : '0');
-		uci.set('wacd', 'roaming', 'kick_rssi_low', String(parseInt(ctx.kickRssiI.value, 10) || -75));
+		uci.set('wacd', 'roaming', 'kick_rssi_low_2g', String(parseInt(ctx.kickRssiI2.value, 10) || -75));
+		uci.set('wacd', 'roaming', 'kick_rssi_low_5g', String(parseInt(ctx.kickRssiI5.value, 10) || -75));
 		uci.set('wacd', 'roaming', 'roam_rssi', String(parseInt(ctx.roamRssiI.value, 10) || -75));
 		for (const i of uci.sections('wireless', 'wifi-iface')) {
 			if (i.mode != 'ap') continue;
 			uci.set('wireless', i['.name'], 'ieee80211r', ctx.roamR.get() ? '1' : '0');
 			uci.set('wireless', i['.name'], 'ieee80211k', ctx.roamK.get() ? '1' : '0');
 			uci.set('wireless', i['.name'], 'ieee80211v', ctx.roamV.get() ? '1' : '0');
-			/* P4 本机口直写：steeringthresold/kicklow=iwpriv 面（mtwifi 重启窗生效）；bandsteering=chip 级落 wifi-device */
+			/* P4 本机口直写：steeringthresold/kicklow=iwpriv 面（mtwifi 重启窗生效）；bandsteering=chip 级落 wifi-device。
+			 * 20261227 定案：kicklow 按 band 取值（2.4G 口=2g 阈值、5G 口=5g 阈值） */
+			const dv = uci.get('wireless', i.device);
+			const is5g = (dv && dv.band == '5g');
+			uci.set('wireless', i['.name'], 'kicklow', ctx.kickSw.get() ? String(parseInt((is5g ? ctx.kickRssiI5 : ctx.kickRssiI2).value, 10) || -75) : '0');
 			uci.set('wireless', i['.name'], 'steeringthresold', ctx.bsSw.get() ? String(parseInt(ctx.bsDiffI.value, 10) || 25) : '0');
-			uci.set('wireless', i['.name'], 'kicklow', ctx.kickSw.get() ? String(parseInt(ctx.kickRssiI.value, 10) || -75) : '0');
+			/* SSID↔VLAN 绑定（三网络卡片内下拉；空=untag 主网删除 vlan_id） */
+			const vb = self._ctx.bands.find(x => x.iface && x.iface['.name'] == i['.name']);
+			let vv = null;
+			if (i['.name'] == SEC2 || i['.name'] == SEC5) vv = ctx.gVlanS.value;
+			else if (i['.name'] == IOT) vv = ctx.iVlanS.value;
+			else if (vb) vv = vb.vlanS.value;
+			if (vv) uci.set('wireless', i['.name'], 'vlan_id', vv);
+			else uci.delete('wireless', i['.name'], 'vlan_id');
 		}
 		for (const r of uci.sections('wireless', 'wifi-device'))
 			uci.set('wireless', r['.name'], 'bandsteering', ctx.bsSw.get() ? '1' : '0');

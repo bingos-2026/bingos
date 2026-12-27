@@ -644,7 +644,11 @@ local function apply_config(cfg)
 				cursor:set("wireless", name, "ieee80211k", (k11 and k11.enabled) and "1" or "0")
 				cursor:set("wireless", name, "ieee80211v", (v11 and v11.enabled) and "1" or "0")
 				if ws then
-					cursor:set("wireless", name, "kicklow", (ws.enabled and tostring(ws.kick_rssi_low or -75)) or "0")
+					-- 20261227 定案：剔除阈值按 band 取值（2.4G 口=2g、5G 口=5g；旧单值 kick_rssi_low 兼容回退）
+					local wband = (created[name] and created[name].band) or ""
+					local kr = (wband == "5g") and (ws.kick_rssi_low_5g or ws.kick_rssi_low or -75)
+						or (ws.kick_rssi_low_2g or ws.kick_rssi_low or -75)
+					cursor:set("wireless", name, "kicklow", (ws.enabled and tostring(kr)) or "0")
 				end
 				if bs then
 					cursor:set("wireless", name, "steeringthresold", (bs.enabled and tostring(bs.rssi_diff or 25)) or "0")
@@ -659,7 +663,8 @@ local function apply_config(cfg)
 				end
 			end
 			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " 11v=" .. tostring(v11 and v11.enabled)
-				.. " bs=" .. tostring(bs and bs.enabled) .. "/" .. tostring(bs and bs.rssi_diff) .. " kick=" .. tostring(ws and ws.enabled) .. "/" .. tostring(ws and ws.kick_rssi_low) .. " -> " .. nifs .. " iface(s)")
+				.. " bs=" .. tostring(bs and bs.enabled) .. "/" .. tostring(bs and bs.rssi_diff)
+				.. " kick=" .. tostring(ws and ws.enabled) .. "/" .. tostring(ws and ws.kick_rssi_low_2g) .. "/" .. tostring(ws and ws.kick_rssi_low_5g) .. " -> " .. nifs .. " iface(s)")
 			-- dat 再生不做：apply 内调 mtwifi_cfg setup 与 netifd teardown 争 /tmp/mtwifi.lock
 			-- 死锁实锤（r21，apply 卡死无 result）——dat 键再生须维护窗口手工执行；
 			-- uci 链已完整，dat 生效时点=下次 wifi/驱动重启窗口。
