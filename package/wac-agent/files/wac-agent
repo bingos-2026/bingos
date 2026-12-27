@@ -570,6 +570,9 @@ local function apply_config(cfg)
 	-- 出厂主口原位复用为受管主人口（改 SSID 不换 section 名、不新增接口），
 	-- guest/iot 按 profile 顺序追加为每 band 第 2/3 口（mtwifi 槽位 ra1/rax1、ra2/rax2）
 	local main_by_band = {}
+	-- F6：结构比对基准（须在 wipe 前取、且在函数作用域声明——wipe 门块在本函数提前 end，
+	-- 门块内 local 出不了块，reload 段会读成全局 nil 崩 apply，20261227 procd traceback 实锤）
+	local pre_wipe = {}
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if (s.mode or "ap") == "ap" and not s.fallback then
 			local b = radio_band(s.device or "")
@@ -577,9 +580,6 @@ local function apply_config(cfg)
 		end
 	end)
 	local removed = 0
-	-- F6：结构比对基准必须在 wipe 之前取（cursor 是进程内存态，wipe 后 foreach 读到的
-	-- 已是重建后集合，错在 reload 段取会把「增删」误判成「仅值变更」——20261227 实测）
-	local pre_wipe = {}
 	cursor:foreach("wireless", "wifi-iface", function(s)
 		if not s.fallback then
 			pre_wipe[s[".name"]] = true
