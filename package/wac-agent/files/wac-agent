@@ -100,9 +100,11 @@ do
 			os.remove(NETWD)
 			log("stale net watchdog marker cleared at startup")
 		elseif remain > 5 then
+			local tok = wd:match("%s(%d+-%d+)%s*$") or ""
 			local f = io.open("/tmp/wac-netwd.sh", "w")
 			if f then
-				f:write("#!/bin/sh\nsleep " .. math.floor(remain + 5) .. "\n[ -f " .. NETWD .. " ] || exit 0\n" ..
+				f:write("#!/bin/sh\nTOKEN='" .. tok .. "'\nsleep " .. math.floor(remain + 5) .. "\n" ..
+					"[ -f " .. NETWD .. " ] || exit 0\ngrep -q \" $TOKEN\\$\" " .. NETWD .. " || exit 0\n" ..
 					"cd / && tar -xzf " .. ROLLBACK_TAR .. " 2>/dev/null\n" ..
 					"rm -f " .. NETWD .. " " .. DIR .. "/desired.json\n" ..
 					"/etc/init.d/network reload >/dev/null 2>&1\nifup lan >/dev/null 2>&1\nwifi >/dev/null 2>&1\n" ..
@@ -835,10 +837,15 @@ net_rollback_arm = function(sec, with_tar)
 	if with_tar then
 		os.execute("cd / && tar -czf " .. ROLLBACK_TAR .. " etc/config/network etc/config/wireless 2>/dev/null")
 	end
-	writef(NETWD, tostring(os.time() + sec) .. " " .. tostring(os.time()) .. "\n")
+	-- token：防陈旧脚本竞态——旧 arm 的到点脚本若仍存活，会命中新标记误触发提前回滚
+	-- （实锤：演练一脚本 305s 到点时标记已被演练二复写，脚本无 token 校验直接恢复）。
+	-- 标记格式 "<deadline> <armed> <token>"，脚本启动时持有 token，到点必须与标记一致才动手
+	local tok = tostring(os.time()) .. "-" .. tostring(math.random(1000, 9999))
+	writef(NETWD, tostring(os.time() + sec) .. " " .. tostring(os.time()) .. " " .. tok .. "\n")
 	local f = io.open("/tmp/wac-netwd.sh", "w")
 	if f then
-		f:write("#!/bin/sh\nsleep " .. math.floor(sec + 5) .. "\n[ -f " .. NETWD .. " ] || exit 0\n" ..
+		f:write("#!/bin/sh\nTOKEN='" .. tok .. "'\nsleep " .. math.floor(sec + 5) .. "\n" ..
+			"[ -f " .. NETWD .. " ] || exit 0\ngrep -q \" $TOKEN\\$\" " .. NETWD .. " || exit 0\n" ..
 			"cd / && tar -xzf " .. ROLLBACK_TAR .. " 2>/dev/null\n" ..
 			"rm -f " .. NETWD .. " " .. DIR .. "/desired.json\n" ..
 			"/etc/init.d/network reload >/dev/null 2>&1\nifup lan >/dev/null 2>&1\nwifi >/dev/null 2>&1\n" ..
