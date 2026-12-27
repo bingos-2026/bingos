@@ -26,6 +26,11 @@ local HB_PATH    = "/tmp/wac_agent.heartbeat"
 local HB_MS      = 30000
 local DIR        = "/etc/wac"
 local WINDOW     = "/tmp/wac.window"
+-- P3（有线网络域回滚兜底，方案 §2.3 危险字段）：应用前 tar 落 flash + pending 标记（deadline）
+local ROLLBACK_TAR = DIR .. "/rollback.tar.gz"
+local NETWD        = DIR .. "/netwd.pending"
+local restart_pending = false
+local restart_timer
 
 -- ---------------------------------------------------------------- helpers
 -- 58n（r10 自 WAC 线 3f4300716ec 移植）：独立日志——不进 syslog/logread，写 /tmp/log/wac-agent.log（512KB 轮转 .old，mkdir 自建，tmpfs 重启即清）
@@ -83,6 +88,32 @@ local KICK = {
 	enabled = (cursor:get("wac-agent", "@kick[0]", "enabled") or "1") ~= "0",
 	rssi    = tonumber((cursor:get("wac-agent", "@kick[0]", "rssi_thr"))) or -70,
 }
+
+-- P3：启动发现未决网络回滚标记（上次网络域 apply 后 agent 重启、IP 变更窗口内）——重臂看门狗余程。
+-- 不重打 tar：此时磁盘已是应用后配置，重打会覆盖应用前备份。标记超期 10min 视为陈旧直接清。
+do
+	local wd = readf(NETWD)
+	if wd then
+		local dl = tonumber((wd:match("^(%d+)"))) or 0
+		local remain = dl - os.time()
+		if remain < -600 then
+			os.remove(NETWD)
+			log("stale net watchdog marker cleared at startup")
+		elseif remain > 5 then
+			local f = io.open("/tmp/wac-netwd.sh", "w")
+			if f then
+				f:write("#!/bin/sh\nsleep " .. math.floor(remain + 5) .. "\n[ -f " .. NETWD .. " ] || exit 0\n" ..
+					"cd / && tar -xzf " .. ROLLBACK_TAR .. " 2>/dev/null\n" ..
+					"rm -f " .. NETWD .. " " .. DIR .. "/desired.json\n" ..
+					"/etc/init.d/network reload >/dev/null 2>&1\nifup lan >/dev/null 2>&1\nwifi >/dev/null 2>&1\n" ..
+					"logger -t wac-agent 'net watchdog: rolled back network/wireless from rollback.tar.gz'\n")
+				f:close()
+				os.execute("chmod +x /tmp/wac-netwd.sh; setsid /tmp/wac-netwd.sh >/dev/null 2>&1 &")
+				log("net watchdog re-armed at startup, remain " .. math.floor(remain) .. "s")
+			end
+		end
+	end
+end
 
 local start_time = os.time()
 local conn_fails = 0 -- mqtt 连接连续失败计数（3 次到顶触发重发现，20b）
@@ -154,6 +185,21 @@ local function canonical_cfg(c)
 			})
 		end
 	end)
+	c:foreach("network", "interface", function(s)
+		if s.managed == "1" then
+			t[#t + 1] = "netif:" .. (s[".name"] or "") .. ":" .. tostring(s.device or "") .. ":" .. tostring(s.proto or "")
+		end
+	end)
+	c:foreach("network", "bridge-vlan", function(s)
+		if s.managed == "1" then
+			t[#t + 1] = "netvlan:" .. tostring(s.device or "") .. "." .. tostring(s.vlan or "")
+		end
+	end)
+	-- P3：lan 管理面进 hash 口径（外部改 lan proto/IP 也能被漂移检出；dhcp 下值恒空）
+	t[#t + 1] = "lan:" .. tostring(c:get("network", "lan", "proto") or "dhcp") ..
+		":ip=" .. tostring(c:get("network", "lan", "ipaddr") or "") ..
+		":mask=" .. tostring(c:get("network", "lan", "netmask") or "") ..
+		":gw=" .. tostring(c:get("network", "lan", "gateway") or "")
 	table.sort(t)
 	return table.concat(t, "\n")
 end
@@ -448,12 +494,19 @@ local function wifi_reload_wait(sec, full)
 	return wait_radios_up((sec or 60) + (full and 20 or 0))
 end
 
+-- P3 前向声明：网络域回滚兜底 helper（实体在 event() 之后赋值——disarm 要发事件，event 定义在后）
+local net_rollback_arm, net_rollback_disarm
+
 local function apply_config(cfg)
 	if applying then return { code = "busy" } end
 	applying = true
 	local res = { code = "ok" }
 	local backup = DIR .. "/wireless.bak"
 	shell("cp /etc/config/wireless " .. backup)
+	-- P3：网络域（lan 静态 IP / service 业务 VLAN）= 高危变更——先落 flash 回滚备份 + 5min 看门狗
+	local net_dom = (type(cfg.lan) == "table")
+		or (type(cfg.network) == "table" and (cfg.network.service ~= nil or cfg.network.mgmt ~= nil or cfg.network.lan ~= nil))
+	if net_dom then net_rollback_arm(300, true) end
 
 	-- 合并：58q13——wipe 全部非 fallback 口（出厂遗留+旧受管+STA/WDS 客户端口一并清），
 	-- 出厂主口原位复用为受管主人口（改 SSID 不换 section 名、不新增接口），
@@ -488,6 +541,48 @@ local function apply_config(cfg)
 			if r.disabled ~= nil then cursor:set("wireless", dev, "disabled", tostring(r.disabled)) end
 		end
 	end
+	local svc_netref = {}
+	if type(cfg.network) == "table" and type(cfg.network.service) == "table" then
+		-- P3 业务 VLAN（SSID→802.1q tag，§2.3 双 VLAN v2 定案：交换机纯透传，VLAN 由 AP 桥终结）：
+		-- 每 role 建 bridge-vlan（br-lan.N，br-lan 全口 tag）+ 接口 wac_svc_<role>（br-lan.N，proto none），
+		-- wireless 口 network 指向它；无 vlan 的 role 还原 network=lan（untag 主网）。
+		-- br-lan 端口集从 uci 现读（出厂 AP 化 wan 口已入 br-lan，全部口 tag 即可，上行口必在其中）。
+		-- WAC 侧 br-lan VLAN filtering 终结不进下发链（WAC 网络页用户手工配置）。
+		local svc = cfg.network.service
+		local brports = {}
+		cursor:foreach("network", "device", function(s)
+			if s.name == "br-lan" then
+				for _, p in ipairs(s.ports or {}) do brports[#brports + 1] = p end
+			end
+		end)
+		local del_bv, del_if = {}, {}
+		cursor:foreach("network", "bridge-vlan", function(s) if (s[".name"] or ""):match("^wac_") then del_bv[#del_bv + 1] = s[".name"] end end)
+		cursor:foreach("network", "interface", function(s) if (s[".name"] or ""):match("^wac_svc_") then del_if[#del_if + 1] = s[".name"] end end)
+		for _, n in ipairs(del_bv) do cursor:delete("network", n) end
+		for _, n in ipairs(del_if) do cursor:delete("network", n) end
+		for role, sv in pairs(svc) do
+			local vid = tonumber((sv and sv.vlan) or (type(sv) == "number" and sv) or nil)
+			if vid and vid > 0 and vid < 4094 and #brports > 0 then
+				local bv = "wac_bv_" .. vid
+				local tp = {}
+				for _, p in ipairs(brports) do tp[#tp + 1] = p .. ":t" end
+				cursor:delete("network", bv)
+				cursor:set("network", bv, "bridge-vlan")
+				cursor:set("network", bv, "device", "br-lan")
+				cursor:set("network", bv, "vlan", tostring(vid))
+				cursor:set("network", bv, "managed", "1")
+				cursor:add_list("network", bv, "ports", tp)
+				local ifn = "wac_svc_" .. tostring(role)
+				cursor:delete("network", ifn)
+				cursor:set("network", ifn, "interface")
+				cursor:set("network", ifn, "device", "br-lan." .. vid)
+				cursor:set("network", ifn, "proto", "none")
+				cursor:set("network", ifn, "managed", "1")
+				svc_netref[role] = ifn
+				log("apply_config: service vlan " .. tostring(role) .. "=" .. vid .. " (br-lan." .. vid .. ", tagged: " .. table.concat(tp, ",") .. ")")
+			end
+		end
+	end
 	local created = {}
 	for i, w in ipairs(cfg.wlan or {}) do
 		local dev = dev_by_band[w.band or w.radio or ""]
@@ -499,7 +594,7 @@ local function apply_config(cfg)
 			cursor:set("wireless", name, "wifi-iface")
 			cursor:set("wireless", name, "device", dev)
 			cursor:set("wireless", name, "mode", "ap")
-			cursor:set("wireless", name, "network", w.network or "lan")
+			cursor:set("wireless", name, "network", svc_netref[w.role or "main"] or w.network or "lan")
 			cursor:set("wireless", name, "ssid", w.ssid or "")
 			cursor:set("wireless", name, "encryption", w.encryption or "none")
 			if w.encryption and w.encryption ~= "none" then cursor:set("wireless", name, "key", w.key or "") end
@@ -524,6 +619,36 @@ local function apply_config(cfg)
 				nifs = nifs + 1
 			end
 			log("apply_config: roaming 11r=" .. tostring(r11 and r11.enabled) .. " 11k=" .. tostring(k11 and k11.enabled) .. " -> " .. nifs .. " iface(s)")
+			end
+			-- P3：per-AP 管理 IP（lan 口，58q 定案 AP 管理 IP 落 lan 不是 wan；wacd merge_for 已把
+			-- per-ap network.lan 覆盖映射成 {mode/ipaddr/netmask/gateway/dns1/dns2}）。危险变更：
+			-- rollback.tar 已在 apply 入口落 flash，5min 看门狗已 arm——切地址断联后自动恢复。
+			if type(cfg.lan) == "table" then
+				local w = cfg.lan
+				local mode = (w.mode == "static" or w.proto == "static") and "static" or "dhcp"
+				cursor:foreach("network", "interface", function(s)
+					if s[".name"] == "lan" then
+						for _, k in ipairs({ "ipaddr", "netmask", "gateway", "dns" }) do cursor:delete("network", "lan", k) end
+					end
+				end)
+				cursor:set("network", "lan", "proto", mode)
+				if mode == "static" then
+					cursor:set("network", "lan", "ipaddr", tostring(w.ipaddr or ""))
+					cursor:set("network", "lan", "netmask", tostring(w.netmask or "255.255.255.0"))
+					cursor:set("network", "lan", "gateway", tostring(w.gateway or ""))
+					local dns = {}
+					if w.dns1 and w.dns1 ~= "" then dns[#dns + 1] = tostring(w.dns1) end
+					if w.dns2 and w.dns2 ~= "" then dns[#dns + 1] = tostring(w.dns2) end
+					if #dns > 0 then cursor:set("network", "lan", "dns", dns) end
+				end
+				log("apply_config: lan " .. mode .. (mode == "static" and (" " .. tostring(w.ipaddr) .. "/" .. tostring(w.netmask) .. " gw " .. tostring(w.gateway)) or ""))
+			end
+			-- P3：网络域 uci 落盘统一提交 + reload（proto 变更后 network reload 不重跑 udhcpc，
+			-- 58q11 实锤——显式 ifup lan；随后 agent 自杀重启，procd 拉起按新地址重连）
+			if net_dom then
+				cursor:commit("network")
+				os.execute("/etc/init.d/network reload >/dev/null 2>&1; ifup lan >/dev/null 2>&1")
+				restart_pending = true
 			end
 			-- key_ver 单独存（不落 wireless 配置；不进 wireless、进 hash）
 	if not cursor:get("wac-agent", "keyver") then cursor:set("wac-agent", "keyver", "wlankeyver") end
@@ -697,6 +822,39 @@ local function event(etype, msg)
 	if event_last[etype] and now - event_last[etype] < 60 then return end  -- 60s 去重（passworderror 先例）
 	event_last[etype] = now
 	pub(base_t .. "/" .. sn .. "/event", { type = etype, msg = msg, ts = now })
+end
+
+-- P3：有线网络域回滚兜底（方案 §2.3 危险字段 mgmt.vlan / lan.* 含单 AP 静态 IP）。
+-- IP/VLAN 变更会断 SSH/MQTT——①arm：应用前 tar network+wireless 落 flash（/etc/wac/rollback.tar.gz）
+-- + pending 标记（deadline）+ 后台一次性 watchdog 脚本：到点标记还在（=agent 未自清，即 mqtt 未恢复
+-- online）→ tar 恢复旧配置 + reload + 删 desired.json（防自愈拿旧 desired 重推坏配置成回滚循环）；
+-- ②disarm：mqtt 恢复 online 后 agent 自清标记（成功路径）；③tick 双保险：到点仍 offline → agent
+-- 本进程同样执行恢复（setsid 脚本可能随 tmpfs 清理丢失；标记在 flash 重启不丢，启动时余程重臂）。
+net_rollback_arm = function(sec, with_tar)
+	sec = sec or 300
+	if with_tar then
+		os.execute("cd / && tar -czf " .. ROLLBACK_TAR .. " etc/config/network etc/config/wireless 2>/dev/null")
+	end
+	writef(NETWD, tostring(os.time() + sec) .. "\n")
+	local f = io.open("/tmp/wac-netwd.sh", "w")
+	if f then
+		f:write("#!/bin/sh\nsleep " .. math.floor(sec + 5) .. "\n[ -f " .. NETWD .. " ] || exit 0\n" ..
+			"cd / && tar -xzf " .. ROLLBACK_TAR .. " 2>/dev/null\n" ..
+			"rm -f " .. NETWD .. " " .. DIR .. "/desired.json\n" ..
+			"/etc/init.d/network reload >/dev/null 2>&1\nifup lan >/dev/null 2>&1\nwifi >/dev/null 2>&1\n" ..
+			"logger -t wac-agent 'net watchdog: rolled back network/wireless from rollback.tar.gz'\n")
+		f:close()
+		os.execute("chmod +x /tmp/wac-netwd.sh; setsid /tmp/wac-netwd.sh >/dev/null 2>&1 &")
+	end
+	log("net rollback armed: tar saved to flash, watchdog " .. sec .. "s")
+end
+net_rollback_disarm = function(why)
+	if readf(NETWD) then
+		os.remove(NETWD)
+		os.remove("/tmp/wac-netwd.sh")
+		event("net_watchdog_cleared", why or "mqtt online after network apply")
+		log("net watchdog cleared: " .. tostring(why or "ok"))
+	end
 end
 
 -- 58q11：设备名落地 hostname（AC rename 下发后 hello 上报即用设备名；兜底旧派生名）
@@ -925,6 +1083,12 @@ local function handle_cmd(topic, payload)
 	end
 	pub(rp, { id = cmd.id, result = result })
 	cache_put(cmd.id, result)
+	-- P3：网络域 apply（IP/VLAN 变更）后自杀重启——result 已发布不丢回执，procd 拉起后按新地址重连
+	if restart_pending and cmd.type == "config" then
+		restart_pending = false
+		log("network domain applied -> agent restart in 3s (procd respawn, rebind new IP)")
+		restart_timer = uloop.timer(function() os.exit(0) end, 3000)
+	end
 end
 
 client.ON_MESSAGE = function(mid, topic, payload, qos, retain)
@@ -1087,22 +1251,52 @@ local function write_heartbeat()
 end
 
 local tick_timer
+-- P3：lan 管理画像（58q UI 预填数据源：proto + 实态租约/静态地址；route 网关字段是 nexthop 非 gateway）
+local PMASK = { [8] = "255.0.0.0", [16] = "255.255.0.0", [24] = "255.255.255.0", [25] = "255.255.255.128",
+	[26] = "255.255.255.192", [27] = "255.255.255.224", [28] = "255.255.255.240", [29] = "255.255.255.248", [30] = "255.255.255.252" }
+local function lan_profile()
+	local st = ubus_conn:call("network.interface.lan", "status", {}) or {}
+	local ip, mask, gw = "", "", ""
+	for _, a in ipairs(st["ipv4-address"] or {}) do ip = tostring(a.address or ""); mask = PMASK[tonumber(a.mask)] or tostring(a.mask or "") end
+	for _, r in ipairs(st.route or {}) do if r.target == "0.0.0.0" and r.nexthop then gw = tostring(r.nexthop) end end
+	local dns1, dns2 = "", ""
+	if type(st["dns-server"]) == "table" then dns1 = tostring(st["dns-server"][1] or ""); dns2 = tostring(st["dns-server"][2] or "") end
+	local proto = "dhcp"
+	pcall(function() proto = uci.cursor():get("network", "lan", "proto") or "dhcp" end)
+	return { proto = proto, ipaddr = ip, netmask = mask, gateway = gw, dns1 = dns1, dns2 = dns2 }
+end
 local function tick()
-	-- MQTT 服务 + 重连退避（loop 必须无条件驱动——connected 置位在 ON_CONNECT，握手本身靠 loop）
-	-- wd_alert 事件消费：wd-monitor 达 reboot 限额只告警时写 /tmp/wac.wd.event，在此转发并清除
-	local ev = readf("/tmp/wac.wd.event")
-	if ev and #ev > 2 then
-		local okje, je = pcall(cjson.decode, ev)
-		if okje and je then
-			event("wd_alert", cjson.encode(je))
-			os.remove("/tmp/wac.wd.event")
+-- MQTT 服务 + 重连退避（loop 必须无条件驱动——connected 置位在 ON_CONNECT，握手本身靠 loop）
+-- wd_alert 事件消费：wd-monitor 达 reboot 限额只告警时写 /tmp/wac.wd.event，在此转发并清除
+local ev = readf("/tmp/wac.wd.event")
+if ev and #ev > 2 then
+	local okje, je = pcall(cjson.decode, ev)
+	if okje and je then
+		event("wd_alert", cjson.encode(je))
+		os.remove("/tmp/wac.wd.event")
+	end
+end
+-- P3 网络回滚看门狗 tick 自检（双保险：/tmp 一次性脚本可能丢失，标记在 flash）：
+-- mqtt online → 自清标记（成功路径）；到点仍 offline → 本进程执行 tar 恢复 + reload
+do
+	local wd = readf(NETWD)
+	if wd then
+		local dl = tonumber((wd:match("^(%d+)"))) or 0
+		if connected then
+			net_rollback_disarm("mqtt online after network apply")
+		elseif os.time() >= dl then
+			os.remove(NETWD)
+			os.execute("cd / && tar -xzf " .. ROLLBACK_TAR .. " 2>/dev/null; rm -f " .. DIR .. "/desired.json; " ..
+				"/etc/init.d/network reload >/dev/null 2>&1; ifup lan >/dev/null 2>&1; wifi >/dev/null 2>&1")
+			log("net watchdog (tick): rolled back network/wireless from rollback.tar.gz")
 		end
 	end
+end
 	local okl, rcl = pcall(client.loop, client, 150)
 	if connected then
 		conn_fails = 0
 		if not okl then mqtt_state = "error" end
-		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash() }, true)
+		pub(base_t .. "/" .. sn .. "/status", { state = "online", ts = os.time(), uptime = os.time() - start_time, applied_hash = applied_hash(), lan = lan_profile() }, true)
 		-- 56b：周期 hello（30s）——hello 原来只在 ON_CONNECT 发一次，AC 重启后台账清空后
 		-- 收不到 hello 就无法触发自动认领（noauth 重认领依赖周期 hello），实锤后补
 		if os.time() - (last_hello or 0) >= 30 then
@@ -1162,6 +1356,12 @@ local function tick()
 						log("drift heal apply: " .. why)
 						apply_config(want)
 						last_heal_applied = applied_hash()
+						-- P3：自愈路径涉及网络域（IP/VLAN）时同样自杀重启重绑地址
+						if restart_pending then
+							restart_pending = false
+							log("network heal applied -> agent restart in 3s (procd respawn)")
+							restart_timer = uloop.timer(function() os.exit(0) end, 3000)
+						end
 					end
 				end
 			end
