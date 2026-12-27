@@ -481,9 +481,12 @@ end
 local function wifi_profile()
 	local prof = { sections = {} }
 	_profile_sections(prof)
+	-- F3 加固（QA 20261227）：wireless 采集同 roaming 一样用新 cursor——全局 cursor 有进程内
+	-- 包缓存，UI/CLI set+commit 后 wacd 进程读到旧快照，vlan_id 等新落盘字段会被静默丢掉
+	local wc = uci.cursor()
 	-- radio/wlan：从本机 wireless 采集（与 agent apply_config 契约同构）
 	prof.radio = {}
-	cursor:foreach("wireless", "wifi-device", function(s)
+	wc:foreach("wireless", "wifi-device", function(s)
 		if not s.band then return end
 		prof.radio[#prof.radio+1] = {
 			band = s.band, channel = s.channel or "auto",
@@ -495,11 +498,11 @@ local function wifi_profile()
 	-- 58q13：三类 SSID 全量下发（main+guest+iot），按 band 内角色排序——agent 端按此顺序
 	-- 建口，mtwifi BSS 槽位自然对齐：主人=ra0/rax0、访客=ra1/rax1、物联网=ra2/rax2
 	local collected = {}
-	cursor:foreach("wireless", "wifi-iface", function(s)
+	wc:foreach("wireless", "wifi-iface", function(s)
 		if s.mode ~= "ap" then return end
 		local g = s[".name"]:match("^wifi_guest") and "guest" or (s[".name"]:match("_iot$") and "iot" or "main")
 		collected[#collected+1] = {
-			role = g, band = (cursor:get("wireless", s.device, "band")), ssid = s.ssid,
+			role = g, band = (wc:get("wireless", s.device, "band")), ssid = s.ssid,
 			encryption = s.encryption, key = s.key, hidden = s.hidden,
 			-- SSID↔VLAN 绑定（20261227 定案：三网络卡片内下拉，空=untag 主网不落 vlan_id）
 			vlan_id = s.vlan_id,
@@ -1017,7 +1020,12 @@ end
 local function readf(p) local f = io.open(p, "r"); if not f then return nil end; local d = f:read("*a"); f:close(); return d end
 local function self_ap(now)
 	local hn = (readf("/proc/sys/kernel/hostname") or ""):gsub("%s+", "")
-	local ip = (cursor:get("network", "lan", "ipaddr")) or "192.168.1.1"
+	-- F7（QA 20261227）：ip 必须取 lan 口实时地址（ifstatus），不能只读 uci ipaddr——
+	-- LAN 为 DHCP 时 uci 无 ipaddr 选项，旧逻辑落到硬编码兜底 192.168.1.1（上游网关地址，
+	-- 台账实锤误显）。走 shell ubus 而非 conn:call——conn 的 local 声明在本函数之后
+	-- （58d 坑：函数体引用后置 local 会落空成 global nil），shell 通道无此坑。
+	local ip = (shell("ubus call network.interface.lan status 2>/dev/null"):match('"ipv4%-address":%s*%[%s*%{%s*"address":%s*"([^"]+)"'))
+	if not ip then ip = (cursor:get("network", "lan", "ipaddr")) or "" end
 	local mac = (shell("cat /sys/class/net/br-lan/address")):gsub("%s+", "")
 	if mac == "" or not mac:match("^%x%x:") then mac = (shell("cat /sys/class/net/eth0/address")):gsub("%s+", "") end
 	-- SSID 分组与 agent 同构：wifi_guest*→guest、wifi_iot→iot、其余 mode=ap→main

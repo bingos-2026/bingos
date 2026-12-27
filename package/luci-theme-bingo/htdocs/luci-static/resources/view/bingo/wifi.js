@@ -182,6 +182,9 @@ return view.extend({
 					kickRssi5: (roamSec && roamSec.kick_rssi_low_5g) || -75,
 					roamRssi: (roamSec && roamSec.roam_rssi) || -75
 				},
+				/* F8（20261227）：未手改自动建议——roaming 域从未保存过（无 preset 键）时，
+					* 漫游 tab 明细字段全部按台账 AP 数 N 对应档位自动填充；手改任意字段即停用 */
+					roamAuto: !roamSec || roamSec.preset == null || roamSec.preset === '',
 				apN: apN,
 				/* SSID↔VLAN 绑定（三网络卡片内下拉；候选 untag/10/30/40 按方案 §2.2b 定案） */
 				vlan: {
@@ -441,13 +444,34 @@ return view.extend({
 			bsSw.set(p.bs); bsDiffI.value = p.bsDiff;
 		};
 		roamPreset.addEventListener('change', applyPreset);
-		const markCustom = () => { roamPreset.value = 'custom'; };
-		for (const el of [kickSw.btn, kickRssiI2, kickRssiI5, roamRssiI, bsSw.btn, bsDiffI])
+		/* F8（20261227）：N 自适应自动填充——未手改（uci 无 roaming.preset）且台账在线 AP 数 N
+		 * 可得时，弱信号剔除（双阈值）/漫游触发/频谱引导/steeringthresold 明细全部按档位填充；
+		 * 用户手改任意漫游字段 → 标记 custom 并停用自动填充（防止下次进入被静默覆盖） */
+		self._ctx.roamAuto = !!data.roamAuto;
+		if (self._ctx.roamAuto && data.apN != null) {
+			const sug = suggestPreset(data.apN);
+			if (sug && ROAM_PRESETS[sug]) {
+				const p = ROAM_PRESETS[sug];
+				kickSw.set(p.kick); kickRssiI2.value = p.kickRssi; kickRssiI5.value = p.kickRssi;
+				roamRssiI.value = p.roam; bsSw.set(p.bs); bsDiffI.value = p.bsDiff;
+				roamPreset.value = sug;
+			} else {
+				self._ctx.roamAuto = false;
+			}
+		}
+		const roamAutoHint = E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' },
+			self._ctx.roamAuto && data.apN != null
+				? T('按 N=' + data.apN + ' 自动建议（' + ROAM_PRESETS[roamPreset.value].label + '）；手动修改任意字段后停用自动填充。',
+					'Auto-suggested for N=' + data.apN + ' (' + ROAM_PRESETS[roamPreset.value].label + '); editing any field disables auto-fill.')
+				: '');
+		const markCustom = () => { roamPreset.value = 'custom'; self._ctx.roamAuto = false; };
+		for (const el of [kickSw.btn, kickRssiI2, kickRssiI5, roamRssiI, bsSw.btn, bsDiffI, roamR.btn, roamK.btn, roamV.btn])
 			el.addEventListener('change', markCustom);
 		const presetCard = E('section', { 'class': 'td-card td-sect' }, [
 			E('div', { 'class': 'td-head' }, [E('h2', {}, [T('场景预设', 'Scenario preset')])]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('部署场景', 'Deployment scenario')]), roamPreset]),
 			presetHint,
+			roamAutoHint,
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('弱信号剔除（踢出信号过弱终端）', 'Weak-signal kick')]), kickSw.btn]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('剔除阈值 2.4G（dBm）', 'Kick threshold 2.4G (dBm)')]), kickRssiI2]),
 			E('div', { 'class': 'net-f' }, [E('label', {}, [T('剔除阈值 5G（dBm）', 'Kick threshold 5G (dBm)')]), kickRssiI5]),
