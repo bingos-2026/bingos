@@ -681,28 +681,13 @@ local function apply_config(cfg)
 	cursor:commit("wireless"); cursor:commit("wac-agent")
 
 	-- reload + 校验 + 回滚（P0-6）
-	local full = false
-	if cfg.wlan ~= nil then
-		-- F6（QA 20261227 P3）：增量 reload——受管段名集合与下发期望完全一致（仅值变更）时
-		-- 走 wifi reload（mtwifi reload 对 iface 参数变更有效且 dat 会再生，漫游面 QA 实测）；
-		-- iface 增删（段名集合变化）仍必须整机重启（reload 不支持增删，实锤）
-		local expected = {}
-		for i, w in ipairs(cfg.wlan or {}) do
-			local dev = dev_by_band[w.band or w.radio or ""]
-			if dev then
-				expected[(w.role == "main" and main_by_band[w.band or w.radio or ""]) or ("wac_" .. tostring(w.role or "main") .. tostring(i))] = true
-			end
-		end
-		local ec, pc = 0, 0
-		for _ in pairs(expected) do ec = ec + 1 end
-		for _ in pairs(pre_wipe) do pc = pc + 1 end
-		full = (ec ~= pc)
-		if not full then
-			for nme in pairs(expected) do
-				if not pre_wipe[nme] then full = true break end
-			end
-		end
-	end
+	-- F6（QA 20261227 P3）评估结论：mtwifi `wifi reload` 增量路径不可靠——
+	-- 20261227 夜间实测：出厂基线干净态下仅值变更下发走增量 reload 仍 if_down
+	-- （23:47 verify fail default_MT7981_1_1 reason=if_down，重启后复现），且连续增量
+	-- reload 会卡死 dat 再生链（uci 新/dat 旧三层脱节，QAF1 同症状）；full `wifi`
+	-- 整机重启全程稳定。故 iface 增删/值变更一律 full 整机重启——增量 reload 记为
+	-- 驱动限制，QA F6 口径按"文档如实标注"结案。
+	local full = true
 	log("apply_config: reload mode = " .. (full and "full wifi restart" or "incremental wifi reload"))
 	if not wifi_reload_wait(60, full) then
 		shell("cp " .. backup .. " /etc/config/wireless")
