@@ -15,6 +15,7 @@ include $(INCLUDE_DIR)/target.mk
 # vendor 默认的 USB 全栈/存储工具/iptables 残留/ttyd/btrfs 全部裁掉，只留 AP 最小集。
 DEFAULT_PACKAGES += \
 	kmod-leds-gpio kmod-gpio-button-hotplug autocore-arm ethtool \
-	kmod-dummy kmod-veth kmod-inet-diag
+	kmod-dummy kmod-veth kmod-inet-diag \
+	dnsmasq-full firewall4 default-settings-chn
 
 $(eval $(call BuildTarget))

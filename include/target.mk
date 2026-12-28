@@ -10,7 +10,10 @@ __target_inc=1
 ##@
 # @brief Default device type ( basic | nas | router ).
 ##
-DEVICE_TYPE?=router
+# WAP 线裁剪定案（20261228）：本线是纯 AP，不用 router 默认集（ppp/odhcpd/nft-offload 全裁），
+# tweak 集 also 精简：去 block-mount / package-manager / NAT helper。dnsmasq-full、firewall4
+# 由 mediatek Makefile 的 WAP DEFAULT 显式补充。
+DEVICE_TYPE?=basic
 
 ##@
 # @brief Default packages.
@@ -62,12 +65,8 @@ DEFAULT_PACKAGES.router:=\
 # @brief For easy usage
 ##
 DEFAULT_PACKAGES.tweak:=\
-	block-mount \
 	default-settings-chn \
-	kmod-nf-nathelper \
-	kmod-nf-nathelper-extra \
 	luci-light \
-	luci-app-package-manager \
 	luci-compat \
 	luci-lib-base \
 	luci-lib-ipkg
