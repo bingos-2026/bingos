@@ -11,14 +11,10 @@ FEATURES:=dt-overlay emmc fpu gpio nand pci pcie rootfs-part separate_ramdisk sq
 KERNEL_PATCHVER:=6.6
 
 include $(INCLUDE_DIR)/target.mk
+# WAP 线裁剪定案（20261228）：本机无 USB 口、无拨号、无 NAT/代理需求，
+# vendor 默认的 USB 全栈/存储工具/iptables 残留/ttyd/btrfs 全部裁掉，只留 AP 最小集。
 DEFAULT_PACKAGES += \
 	kmod-leds-gpio kmod-gpio-button-hotplug autocore-arm ethtool \
-	kmod-nft-socket kmod-nft-tproxy kmod-nft-nat kmod-inet-diag \
-	kmod-ipt-nat6 kmod-ipt-nat kmod-dummy \
-	kmod-ipt-physdev kmod-nf-ipvs kmod-veth kmod-wireguard \
-	kmod-ipt-fullconenat kmod-fs-btrfs luci-app-ttyd \
-	automount blkid blockdev fdisk \
-    	kmod-nls-cp437 kmod-nls-iso8859-1 kmod-usb2 kmod-usb3 \
-	kmod-usb-net-rndis usbutils
+	kmod-dummy kmod-veth kmod-inet-diag
 
 $(eval $(call BuildTarget))

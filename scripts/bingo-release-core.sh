@@ -85,6 +85,7 @@ DIRTY=$(git status -s | grep -v '^??' | grep -v bingo-pack-stamp | head -3)
 CFG=scripts/configs/$DEV-$LINE.config
 [ -f "$CFG" ] || { echo "缺标准 config: $CFG（先从对应分支导出）"; exit 1; }
 # 以分支 git 内 .config 刷新归档（保持归档=分支现状），再从归档恢复构建树
+./scripts/fix-feeds.sh > /dev/null 2>&1 && ok "fix-feeds 已重放（luci-light 去 bootstrap/ppp）"
 git show "$BRANCH":.config > "$CFG"
 cp "$CFG" .config
 make defconfig > /dev/null 2>&1
