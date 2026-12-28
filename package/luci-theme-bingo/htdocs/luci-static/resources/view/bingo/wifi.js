@@ -409,24 +409,28 @@ return view.extend({
 		const roamR = mkSwitch(data.roaming.r);
 		const roamK = mkSwitch(data.roaming.k);
 		const roamV = mkSwitch(data.roaming.v);
-		/* P4 场景预设（家庭五档定案）：N 建议映射 ≤2→home、3-4→home_s、5-8→home_m、9-16→home_l、≥17→enterprise_dense */
+		/* P4 场景预设（20261228 合并定案：家庭三档）：N 建议映射 ≤4→home_s（N≤1 提示建议关闭弱信号剔除，宁弱不踢）、
+		 * 5-8→home_m、9-16→home_l、≥17→enterprise_dense；N=台账在线 AP 数（实时取，不落盘） */
 		const ROAM_PRESETS = {
-			home:             { label: T('家庭·1-2', 'Home·1-2'),             kick: false, kickRssi: -75, roam: -75, bs: false, bsDiff: 25 },
-			home_s:           { label: T('家庭·3-4', 'Home·3-4'),             kick: false, kickRssi: -75, roam: -75, bs: false, bsDiff: 25 },
+			home_s:           { label: T('家庭·1-4', 'Home·1-4'),             kick: false, kickRssi: -75, roam: -75, bs: false, bsDiff: 25 },
 			home_m:           { label: T('家庭·5-8', 'Home·5-8'),             kick: true,  kickRssi: -80, roam: -72, bs: true,  bsDiff: 25 },
 			home_l:           { label: T('家庭·9-16', 'Home·9-16'),           kick: true,  kickRssi: -78, roam: -68, bs: true,  bsDiff: 15 },
 			enterprise_dense: { label: T('企业·17+ 密集', 'Enterprise·17+'),  kick: true,  kickRssi: -73, roam: -68, bs: true,  bsDiff: 15 },
 			custom:           { label: T('自定义', 'Custom'),                 null: true }
 		};
 		const suggestPreset = n => (n == null) ? null :
-			(n <= 2) ? 'home' : (n <= 4) ? 'home_s' : (n <= 8) ? 'home_m' : (n <= 16) ? 'home_l' : 'enterprise_dense';
+			(n <= 4) ? 'home_s' : (n <= 8) ? 'home_m' : (n <= 16) ? 'home_l' : 'enterprise_dense';
 		const roamPreset = mkSel(Object.keys(ROAM_PRESETS).map(k => ({ v: k, label: ROAM_PRESETS[k].label })),
 			data.roaming.preset || suggestPreset(data.apN) || 'custom');
 		const presetHint = E('div', { 'class': 'net-f', 'style': 'font-size:12px;color:var(--ink-3)' }, [
 			(data.apN != null)
 				? T('检测到 ' + data.apN + ' 台在线 AP，建议预设：' + ROAM_PRESETS[suggestPreset(data.apN)].label + '。选择预设即填入下方默认值，手动调整后保存会变为自定义。',
 					'Online APs: ' + data.apN + ', suggested preset: ' + suggestPreset(data.apN) + '.')
-				: T('选择预设即填入下方默认值；手动调整后保存会变为自定义。', 'Pick a preset to fill defaults below; manual changes save as custom.')
+				: T('选择预设即填入下方默认值；手动调整后保存会变为自定义。', 'Pick a preset to fill defaults below; manual changes save as custom.'),
+			/* 20261228 定案：N≤1（0 台或仅本机）也落 home_s 档（宁弱不踢），并提示建议关闭弱信号剔除 */
+			(data.apN != null && data.apN <= 1)
+				? T('当前在线 AP 过少，建议关闭弱信号剔除（宁弱不踢）。', 'Few online APs; disabling weak-signal kick is recommended.')
+				: E('span')
 		]);
 		const kickSw = mkSwitch(data.roaming.kick);
 		/* 20261227 定案：剔除阈值 2.4G/5G 分开（双输入框，预设同时填充两值） */
