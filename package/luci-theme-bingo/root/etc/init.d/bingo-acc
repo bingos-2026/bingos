@@ -47,6 +47,7 @@ stop() {
 }
 
 restart() {
-	# firewall reload 不清自建表；表缺失时补建即可
-	create_table
+	# VPN 保存后同步 crontab 必须走 start() 的双向幂等段——restart 只补表不调 start
+	# 的旧写法导致 vpn.js 保存动作不生效（20261228 WR 真机实锤，WAC/WAP 同缺陷同步修复）
+	start
 }
