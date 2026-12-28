@@ -93,6 +93,17 @@ if ! git diff --quiet "$CFG" 2>/dev/null; then
   git add "$CFG" && git commit -m "release: 同步$LINE归档config(自动跟分支.config)" >/dev/null && ok "归档已自动同步: $CFG"
 fi
 ok "标准化 .config=$CFG ($(wc -l < $CFG) 行)"
+# r177b：跨线共享 build_dir 预判（20261228 WAP 裁剪实锤——vermagic/包集随线变，切线后
+# 旧 kmod ipk 失配、被 clean 的包缺失，package/install Error 255）。每线记"上次成功构建
+# 的 config 哈希"，与本线不一致（跨线切换或 config 变更）→ 自动先 make -j4 再往下走。
+PB=.release-prebuild/$LINE.hash
+mkdir -p .release-prebuild
+CUR=$(sha256sum "$CFG" | cut -d' ' -f1)
+if [ "$(cat $PB 2>/dev/null)" != "$CUR" ]; then
+  echo "  ℹ config 与上次成功构建不一致（切线/config变更），自动全量预编 make -j4 …"
+  make -j4 > /tmp/release-prebuild-$LINE.log 2>&1 || { echo "  ✗ 预编失败，看 /tmp/release-prebuild-$LINE.log"; exit 2; }
+  ok "预编完成"
+fi
 # config 层面线校验
 case "$LINE" in
   WAC) grep -q 'CONFIG_PACKAGE_wacd=y' .config && ok "config 含 wacd" || bad "WAC config 缺 wacd" ;;
@@ -175,6 +186,7 @@ grep DISTRIB_DESCRIPTION $ROOTD/etc/openwrt_release
 
 [ "$FAIL" = 1 ] && { echo "=== 门禁红灯，中止 ==="; exit 1; }
 echo "=== 发布包完成 [$LINE $DISTRIB_TS] ==="
+mkdir -p .release-prebuild && sha256sum "$CFG" | cut -d' ' -f1 > ".release-prebuild/$LINE.hash"  # 记录成功构建哈希（预判门禁用）
 
 # ── 7. 可选刷机验证 ───────────────────────────────────────
 if [ -n "$FLASH_IP" ]; then
