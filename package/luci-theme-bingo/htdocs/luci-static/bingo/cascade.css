@@ -679,6 +679,36 @@ body.modal-overlay-active .modal{transform:none;transition-duration:var(--base)}
 .td-porttile .td-speed-lo{color:var(--bad-text)}
 .td-porttile.off .td-portname{color:var(--ink-3)}
 .td-porttile.off img{opacity:.45}
+/* 状态页自有状态卡（r156 B1）：挂进 stock「网络」区块 .cbi-section 内，stock 轮询只重建内容容器，卡片跨轮询存活 */
+#td-status{margin:6px 0 14px}
+#td-status .td-ovw{margin-bottom:14px}
+/* stock 内容容器隐藏：#td-status 之后的兄弟 div（重建即隐，纯 CSS 免 JS 竞态/闪烁） */
+.cbi-section > #td-status ~ div{display:none !important}
+/* 设备概览：四个大数字；窄屏 2x2、宽屏一行四个 */
+.td-ovw{display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:12px 8px;margin:0 0 16px;padding:14px 8px;background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r-md);box-shadow:var(--shadow);text-align:center}
+.td-ovw-i b{display:block;font:600 var(--fs-2xl,20px)/1.2 var(--sans);color:var(--ink)}
+.td-ovw-i span{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-3)}
+/* 接口状态：互联网/局域网分组逐接口列出（td-st-h/td-st-foot/td-net-legend 为状态卡专用类，避让 wired 页同名语义） */
+.td-st-h{margin:10px 0 4px;font:600 var(--fs-sm)/1.3 var(--sans);color:var(--ink-3)}
+.td-st-h:first-child{margin-top:0}
+.td-net-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:9px 0}
+.td-net-row+.td-net-row{border-top:1px solid var(--line-soft)}
+.td-net-row .td-led{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line);margin-top:6px}
+.td-net-row.up .td-led{background:var(--accent)}
+.td-net-row dt{margin:0;font-size:var(--fs-md);font-weight:600;color:var(--ink)}
+.td-net-row dt em{margin-left:6px;font-style:normal;font-size:var(--fs-xs);font-weight:400;color:var(--ink-3)}
+.td-net-row dd{margin:2px 0 0;font-size:var(--fs-sm);color:var(--ink-3)}
+.td-net-row.off dt{color:var(--ink-3)}
+.td-net-row .td-io{font-size:var(--fs-xs);color:var(--ink-3);text-align:right;white-space:nowrap}
+.td-st-foot{margin:14px 0 0;font-size:var(--fs-xs);color:var(--ink-3)}
+.td-net-legend{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink-3);margin:0 0 10px}
+.td-net-legend span{display:inline-flex;align-items:center;gap:4px}
+.td-net-legend .td-led{width:9px;height:9px;border-radius:50%;background:var(--line)}
+.td-net-legend .td-led.ok{background:var(--ok)}
+@media (max-width:420px){
+  .td-net-row{grid-template-columns:auto 1fr}
+  .td-net-row .td-io{grid-column:2;text-align:left;margin-top:2px}
+}
 /* 网络卡片：端口卡片平铺 + 下方「互联网 / 局域网」字段列表（独立卡片块，未连接侧灰化；grid 列数与端口条一致，精确对齐） */
 .td-net-fields{margin:2px 0 0;display:grid;grid-template-columns:repeat(var(--td-n,4),1fr);gap:8px}
 .td-net-grp{min-width:0;background:var(--canvas);border:1px solid var(--line-soft);border-radius:12px;padding:12px 14px}
@@ -1296,6 +1326,11 @@ body:has(.td-spec) .cbi-page-actions{display:none!important}
 .wifi-2col{display:flex;gap:20px}
 .wifi-2col>.wifi-col{flex:1 1 0;min-width:0}
 .wifi-col-t{font:600 12px/1.4 var(--sans);color:var(--ink-2);margin:4px 0 4px}
+/* Wi-Fi 模板页卡片切换条（20261225 四页合并） */
+.wifi-tabs{display:flex;gap:8px;margin:2px 0 14px;flex-wrap:wrap}
+.wifi-tab{appearance:none;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);font:600 13px/1 var(--sans);padding:9px 18px;border-radius:10px;cursor:pointer;transition:background .15s,color .15s}
+.wifi-tab:hover{border-color:var(--accent);color:var(--accent)}
+.wifi-tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
 
 
 /* 高级页（端口转发/DMZ/UPnP/DDNS/设备限速） */
@@ -1436,6 +1471,27 @@ body:has(.td-spec) .cbi-page-actions{display:none!important}
 
 /* 操作列标签：静态IP沿用主题色，黑名单用红色警示 */
 .td-tag-block { background: #fdecec !important; color: #c0392b !important; border-color: #f2b3ae !important; }
+/* 58d：AP 管理页样式——表头不折行、SSID 标签横排、状态卡两组 KV 间距 */
+.apm-kv { display: flex; gap: 40px; flex-wrap: wrap; align-items: center; }
+.apm-kv .td-item { display: inline-flex; gap: 8px; align-items: center; }
+table.apm-table th, table.apm-table td { white-space: nowrap; }
+.apm-table { width: 100%; }
+.apm-wrap { overflow-x: auto; }
+.apm-sel-col { width: 36px; text-align: center; }
+/* 58q9：序号列（窄列居中灰字） */
+.apm-idx-col { width: 40px; text-align: center; color: var(--ink-3, #9aa3af); font-size: 12px; }
+.apm-rename { border: none; background: none; color: var(--ink-3, #9aa3af); cursor: pointer; font-size: 12px; }
+.apm-rename:hover { color: var(--ink, #333); }
+.apm-table th, .apm-table td { padding: 10px 14px; }
+/* 58j：射频配置弹层分组 */
+.td-band { margin: 10px 0 16px; padding: 12px 16px; border: 1px solid var(--line, #e3e8f0); border-radius: 10px; }
+.td-band h3 { margin: 0 0 10px; font-size: 15px; }
+.td-band .td-item { display: flex; gap: 12px; align-items: center; margin: 6px 0; }
+.td-band .td-k { min-width: 90px; }
+/* 58b：AP 管理 SSID 分组标签（主人/访客/物联网） */
+.td-tag-main  { background: var(--tint, #eef3fb) !important; color: var(--ink, #1a2b4a) !important; }
+.td-tag-guest { background: #eef8ee !important; color: #2e7d32 !important; }
+.td-tag-iot   { background: #fdf3e7 !important; color: #b26a00 !important; }
 
 /* ============================== 全站表格统一样式（#8, 20261203） ============================== */
 /* 标题加粗+底色与内容隔开、条目间横线分隔、标题与内容居中；≤760px 折叠卡片布局不受影响 */
