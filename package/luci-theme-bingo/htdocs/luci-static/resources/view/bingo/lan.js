@@ -107,6 +107,22 @@ return view.extend({
 		};
 		dhSw.addEventListener('click', () => { dhSw.classList.toggle('on'); sync(); });
 		dnsMode.addEventListener('change', sync);
+		/* 修复 QA BUG-001-2：设备地址（含掩码）变更时，DHCP 地址池按原偏移随新网段平移 */
+		ipIn.addEventListener('change', () => {
+			const nip = ip2int(ipIn.value.trim());
+			if (nip == null) return;
+			const np = maskPrefix(maskIn.value.trim() || '255.255.255.0');
+			if (np == null) return;
+			const nb = (nip & ((np == 0) ? 0 : (0xFFFFFFFF << (32 - np)) >>> 0)) >>> 0;
+			if (startIn.value && ip2int(startIn.value.trim()) != null) {
+				const off = (ip2int(startIn.value.trim()) >>> 0) - base;
+				startIn.value = int2ip((nb + off) >>> 0);
+			}
+			if (endIn.value && ip2int(endIn.value.trim()) != null) {
+				const off = (ip2int(endIn.value.trim()) >>> 0) - base;
+				endIn.value = int2ip((nb + off) >>> 0);
+			}
+		});
 		sync();
 
 		const applyBtn = E('button', { 'class': 'btn primary large', 'style': 'margin-top:14px' },
@@ -136,6 +152,16 @@ return view.extend({
 	},
 
 	apply() {
+		/* 修复 QA BUG-001-3：同步异常不得让保存按钮永久 spinning / 空白 modal 卡死 */
+		try {
+			return this.doApply();
+		} catch (e) {
+			td.toast(T('应用失败：', 'Apply failed: ') + (e && e.message || e));
+			return Promise.reject(e);
+		}
+	},
+
+	doApply() {
 		const c = this._ctx, ctx = c;
 		const setNet = {}, setDhcp = {}, delDhcp = [];
 
@@ -191,7 +217,9 @@ return view.extend({
 			}
 		}
 		/* 关闭 DHCP 时 DNS/地址池配置无意义，一并清掉 */
-		if (c.dhSel.value == 'off') delDhcp.push('start', 'limit', 'leasetime', 'dhcp_option');
+		/* 修复 QA BUG-001-1：原引用 c.dhSel（_ctx 中不存在），TypeError 阻断保存流程；
+		 * 改为按 DHCP 开关状态清理 dhcp 段字段 */
+		if (!c.dhSw.classList.contains('on')) delDhcp.push('start', 'limit', 'leasetime', 'dhcp_option');
 
 		return uci.load(['network', 'dhcp']).then(() => {
 			for (const k in setNet) uci.set('network', 'lan', k, setNet[k]);
