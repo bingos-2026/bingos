@@ -18,10 +18,10 @@ TOPD=$(pwd)
 # 20261226 用户定案四线：WAC=含无线的路由器+AC功能；WAP=无线AP；WR=无线路由器；GW=具备AC功能的有线网关路由器
 # 格式: 线:主题变体串:装agent(1/0):装wacd(1/0):agent最低r:wacd最低r
 LINE_SPECS=(
-  "WAC:theme=Bingo_WAC:agent=1:wacd=1:agent_min=24:wacd_min=66"
-  "WAP:theme=Bingo_WAP:agent=1:wacd=0:agent_min=12:wacd_min=0"
-  "WR:theme=Bingo_WR:agent=0:wacd=0:agent_min=0:wacd_min=0"
-  "GW:theme=Bingo_GW:agent=0:wacd=1:agent_min=0:wacd_min=66"
+  "WAC:theme=BingOS_WAC:agent=1:wacd=1:agent_min=24:wacd_min=66"
+  "WAP:theme=BingOS_WAP:agent=1:wacd=0:agent_min=12:wacd_min=0"
+  "WR:theme=BingOS_WR:agent=0:wacd=0:agent_min=0:wacd_min=0"
+  "GW:theme=BingOS_GW:agent=0:wacd=1:agent_min=0:wacd_min=66"
 )
 spec() { for s in "${LINE_SPECS[@]}"; do [ "${s%%:*}" = "$1" ] && echo "$s" && return; done; }
 
@@ -148,7 +148,7 @@ CHK=$(mktemp -d)
 IPKT=$(ls -t $IPKG/luci-theme-bingo_*.ipk | head -1)
 tar xzf "$IPKT" -C "$CHK" 2>/dev/null || tar xf "$IPKT" -C "$CHK"
 mkdir -p "$CHK/d" && tar xzf "$CHK/data.tar.gz" -C "$CHK/d" 2>/dev/null || tar xf "$CHK/data.tar.gz" -C "$CHK/d"
-VAR=$(grep -raoE 'Bingo_W[A-Z]+-[V0-9a-z.-]+' "$CHK/d" 2>/dev/null | head -1)
+VAR=$(grep -raoE 'BingOS_W[A-Z]+-[V0-9a-z.-]+' "$CHK/d" 2>/dev/null | head -1)
 case "$LINE" in
   WAC|WAP)
     echo "$VAR" | grep -q "$THEME_VAR" && ok "主题变体=$THEME_VAR ($VAR)" || bad "主题变体错: $VAR（应为 $THEME_VAR——缓存互踩！）" ;;
