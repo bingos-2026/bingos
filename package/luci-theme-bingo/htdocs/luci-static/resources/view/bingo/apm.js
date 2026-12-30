@@ -117,10 +117,12 @@ return view.extend({
 
 		/* r177：台账 30s 轮询自刷——此前仅手动刷新（整页 reload），页面打开后行数据冻结，
 		 * AP 重刷/换 IP 后列表长期显示旧信息（20261228 真机实锤）。paint 原地重绘，勾选态按 _sel 回填 */
-		poll.add(30, () => L.resolveDefault(callAps(), {}).then(ap => {
+		/* 修复 QA BUG-002：本固件 Poll.add(fn, interval) 回调在前——原写法 poll.add(30, fn)
+		 * 把 30 当回调，抛 TypeError: Invalid argument to LuCI.poll.add()，页面渲染中断 */
+		poll.add(() => L.resolveDefault(callAps(), {}).then(ap => {
 			this._list = [...((ap && ap.aps) || [])].sort((a, b) => (b.self ? 1 : 0) - (a.self ? 1 : 0));
 			this.paint();
-		}));
+		}, 30));
 		poll.start();
 
 		/* —— 配置弹层挂载点 —— */
