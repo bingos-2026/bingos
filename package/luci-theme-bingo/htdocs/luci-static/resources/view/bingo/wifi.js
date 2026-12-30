@@ -571,7 +571,20 @@ return view.extend({
 		setTimeout(() => target.classList.remove('td-anchor'), 1800);
 	},
 
+	/* BUG-004 修复②：apply 主体同步异常（uci 写入段）在 ui.createHandlerFn 场景被
+	 * Promise 吞掉无提示（原 784 行 catch 只覆盖 save 之后的链路）——wrapper 捕获后
+	 * toast 报错并 reject，保存失败可感知，不再静默。 */
 	apply() {
+		try {
+			return this._apply();
+		} catch (e) {
+			console.error('[wifi.js] apply failed:', e);
+			td.toast(T('保存失败：', 'Save failed: ') + (e && e.message ? e.message : e));
+			return Promise.reject(e);
+		}
+	},
+
+	_apply() {
 		const self = this;
 		const ctx = this._ctx;
 		const merge = ctx.mergeSw.get();
@@ -764,7 +777,9 @@ return view.extend({
 			else if (i['.name'] == IOT) vv = ctx.iVlanS.value;
 			else if (vb) vv = vb.vlanS.value;
 			if (vv) uci.set('wireless', i['.name'], 'vlan_id', vv);
-			else uci.delete('wireless', i['.name'], 'vlan_id');
+			/* BUG-004 修复①：LuCI L.uci 客户端无 delete 方法，正确 API 是 unset。
+			 * 原代码此行抛 TypeError 中断 apply，导致本页所有保存静默失效（P1）。 */
+			else uci.unset('wireless', i['.name'], 'vlan_id');
 		}
 		for (const r of uci.sections('wireless', 'wifi-device'))
 			uci.set('wireless', r['.name'], 'bandsteering', ctx.bsSw.get() ? '1' : '0');
